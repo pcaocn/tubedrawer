@@ -32,6 +32,17 @@ The reference applications demonstrate queue and interaction patterns. TubeDrawe
 - **Appearance.** Start in **System** and follow macOS Light or Dark immediately, including changes while the window is open. Place a small appearance button in the toolbar, to the left of the preset, so **Paste Link** remains the primary action. Clicking the button toggles directly to the opposite of the displayed appearance and saves that explicit **Light** or **Dark** choice. A small attached menu offers **System**, **Light**, and **Dark**, with the current preference checked. Choosing System immediately reapplies the current macOS appearance and resumes tracking.
 - **Theme and accessibility.** Store the three-state preference across launches. In System mode, derive the effective colors from the current OS appearance. Apply the effective theme consistently to the window chrome, sidebar, rows, settings, and playlist sheets. Give the toolbar button a keyboard-accessible action and a label describing the next action, such as “Switch to dark mode.” Check contrast for secondary text, progress, selection, and focus rings in both themes. Use text labels for failures and keep controls reachable at reduced window widths.
 
+### Settings
+
+The sidebar gear, **TubeDrawer → Settings…**, and **⌘,** open the same compact preferences window. Put two controls in the first release.
+
+| Preference | Default | Behavior |
+| --- | --- | --- |
+| Download folder | `~/Downloads` | Show the current path and a **Choose Folder…** button. A confirmed change applies to newly queued jobs. Canceling the picker preserves the previous folder. |
+| Simultaneous downloads | 2 | A segmented control offers **1**, **2**, or **3**. Apply the new limit to the scheduler immediately. When lowering it, allow active jobs to finish. |
+
+Save each change immediately and restore it on relaunch. Appearance stays one click away in the toolbar, including the option to follow the system. Quality stays beside **Paste Link** and in the playlist sheet because the choice applies to the current download or batch.
+
 ## Codebase and ownership
 
 Use one repository with a conventional Tauri/Vite layout. The directory names below describe the planned scaffold.
