@@ -1,0 +1,20 @@
+[package]
+name = "tubedrawer"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri = "2.13"
+tauri-plugin-dialog = "2.9"
+tauri-plugin-clipboard-manager = "2.5"
+
+[build-dependencies]
+tauri-build = "2.8"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+uuid = { version = "1", features = ["v4"] }
+tempfile = "3"

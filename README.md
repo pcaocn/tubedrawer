@@ -1,2 +1,42 @@
-# tubedrawer
-minimalist video downloader for youtube
+# TubeDrawer
+
+A minimalist YouTube downloader for Apple Silicon Macs. The first development build has a React/TypeScript window, a Rust queue backed by SQLite, and a self-contained TypeScript media worker.
+
+## Run on a Mac
+
+Install the Xcode Command Line Tools, Rust via rustup, and the Node version in `.nvmrc`. From the repository root:
+
+```sh
+npm ci
+npm run dev
+```
+
+The development command builds the arm64 worker and opens the Tauri window. To build the local macOS application and DMG, run `npm run build`. Build output is under `src-tauri/target/aarch64-apple-darwin/release/bundle/`. The worker includes its runtime. Downloading and merging use TypeScript libraries.
+
+## Using the app
+
+Paste or drop a YouTube URL. A video joins the queue immediately. A playlist, including a watch link with a playlist ID, opens a checklist. All available entries start selected. Choose a quality once for the batch. The next paste starts at **Highest available**.
+
+The default destination is `~/Downloads`. The sidebar gear and **⌘,** open folder and concurrency settings. The default is two simultaneous downloads. The toolbar appearance control toggles Light and Dark and has a **System** option. Closing the window keeps the queue running. Completed rows offer double-click to open and a Finder button to reveal the file.
+
+## Verification
+
+```sh
+npm test
+npm run prepare:release
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+```
+
+Tests cover URL classification, source-quality selection, muxing real video/audio fixtures, active job limits, persistence, and collision-safe finalization. The two short media fixtures were generated from a test pattern and sine wave. On an Apple Silicon Mac, exercise the standalone worker with:
+
+```sh
+src-tauri/binaries/tubedrawer-worker-aarch64-apple-darwin --self-test tests/fixtures
+```
+
+For a live check, create an empty working directory and run the worker with `download VIDEO_ID best DIRECTORY`. It reports stages as JSON lines and writes the validated result there. The desktop app handles staging cleanup and final filenames.
+
+## Current scope
+
+This first build supports public, on-demand video, combined or separate tracks, playlists, and manual retry. MP4 or WebM is selected from the available tracks. The worker supports direct streams and YouTube's SABR transport. Some sources or networks may deny media delivery. A live probe during development resolved titles and formats but received HTTP 403 from the media host. Successful media-file verification used local fixtures.
+
+Interrupted jobs can be retried from the beginning. Byte-range resume, scheduled retry/backoff, incremental playlist presentation, and audio-only export are follow-up work in [PLAN.md](PLAN.md).

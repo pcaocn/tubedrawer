@@ -1,0 +1,255 @@
+use crate::queue::{Job, Queue, Result, message};
+use serde::Deserialize;
+use std::{
+    io::{BufRead, BufReader},
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
+    thread,
+};
+
+#[derive(Clone)]
+pub struct Runtime {
+    pub queue: Arc<Mutex<Queue>>,
+    worker: PathBuf,
+    changed: Arc<dyn Fn() + Send + Sync>,
+}
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Update {
+    Metadata {
+        title: String,
+        author: String,
+        resolution: u32,
+        extension: String,
+        total: u64,
+    },
+    Progress {
+        bytes: u64,
+        total: u64,
+    },
+    Stage {
+        stage: String,
+    },
+    Ready {
+        extension: String,
+    },
+    Error {
+        message: String,
+    },
+}
+impl Runtime {
+    pub fn new(q: Queue, worker: PathBuf, changed: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            queue: Arc::new(Mutex::new(q)),
+            worker,
+            changed: Arc::new(changed),
+        }
+    }
+    pub fn notify(&self) {
+        (self.changed)();
+    }
+    pub fn pump(&self) {
+        let mut q = self.queue.lock().unwrap();
+        while let Some(i) = q.next() {
+            let job = q.jobs[i].clone();
+            q.jobs[i].stage = "Reading".into();
+            if let Err(e) = q.save(i) {
+                q.jobs[i].stage = "Failed".into();
+                q.jobs[i].error = Some(e);
+                break;
+            }
+            q.running.insert(job.id.clone());
+            let runtime = self.clone();
+            thread::spawn(move || runtime.run(job));
+        }
+        drop(q);
+        self.notify();
+    }
+    pub fn cancel(&self, id: &str) -> Result<()> {
+        let mut q = self.queue.lock().unwrap();
+        let i = q.index(id)?;
+        if q.jobs[i].stage != "Queued" && !q.jobs[i].busy() {
+            return Ok(());
+        }
+        if let Some(child) = q.children.get_mut(id) {
+            let _ = child.kill();
+        }
+        q.jobs[i].stage = "Canceled".into();
+        q.save(i)?;
+        drop(q);
+        self.pump();
+        Ok(())
+    }
+    pub fn retry(&self, id: &str) -> Result<()> {
+        let mut q = self.queue.lock().unwrap();
+        let i = q.index(id)?;
+        if !matches!(
+            q.jobs[i].stage.as_str(),
+            "Failed" | "Canceled" | "Interrupted"
+        ) || q.running.contains(id)
+        {
+            return Err("This download is still finishing".into());
+        }
+        if q.jobs[i].work.is_some() {
+            return Err("Wait for the worker to finish".into());
+        }
+        let job = &mut q.jobs[i];
+        job.stage = "Queued".into();
+        job.bytes = 0;
+        job.total = 0;
+        job.error = None;
+        job.file = None;
+        q.save(i)?;
+        drop(q);
+        self.pump();
+        Ok(())
+    }
+    fn run(&self, job: Job) {
+        let result = self.run_inner(&job);
+        let mut q = self.queue.lock().unwrap();
+        q.running.remove(&job.id);
+        if let Some(mut child) = q.children.remove(&job.id) {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let i = q.index(&job.id).unwrap();
+        if let Err(e) = result {
+            if q.jobs[i].stage != "Canceled" && q.jobs[i].stage != "Completed" {
+                q.jobs[i].stage = "Failed".into();
+                q.jobs[i].error = Some(e);
+                q.jobs[i].file = None;
+            }
+        }
+        if let Some(path) = q.jobs[i].work.take() {
+            let _ = std::fs::remove_dir_all(path);
+        }
+        if let Err(e) = q.save(i) {
+            eprintln!("Could not save download state: {e}");
+        }
+        drop(q);
+        self.pump();
+    }
+    fn run_inner(&self, job: &Job) -> Result<()> {
+        let (stdout, work) = {
+            let mut q = self.queue.lock().unwrap();
+            let i = q.index(&job.id)?;
+            if q.stopping || q.jobs[i].stage != "Reading" {
+                return Err("Download stopped".into());
+            }
+            let dir = tempfile::Builder::new()
+                .prefix(".tubedrawer-")
+                .tempdir_in(&job.folder)
+                .map_err(|e| {
+                    format!(
+                        "Cannot create a working folder in {}: {e}",
+                        job.folder.display()
+                    )
+                })?;
+            let work = dir.path().to_owned();
+            q.jobs[i].work = Some(work.clone());
+            q.save(i)?;
+            let _ = dir.keep();
+            let mut child = Command::new(&self.worker)
+                .args(["download", &job.video, &job.quality])
+                .arg(&work)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .spawn()
+                .map_err(message)?;
+            let stdout = child.stdout.take().unwrap();
+            q.children.insert(job.id.clone(), child);
+            (stdout, work)
+        };
+        let mut ready = None;
+        for line in BufReader::new(stdout).lines() {
+            let event: Update = serde_json::from_str(&line.map_err(message)?)
+                .map_err(|_| "Unexpected worker response".to_string())?;
+            let mut q = self.queue.lock().unwrap();
+            let i = q.index(&job.id)?;
+            let j = &mut q.jobs[i];
+            if j.stage == "Canceled" {
+                return Ok(());
+            }
+            let mut persist = true;
+            match event {
+                Update::Metadata {
+                    title,
+                    author,
+                    resolution,
+                    extension,
+                    total,
+                } => {
+                    j.title = title;
+                    j.author = author;
+                    j.resolution = resolution;
+                    j.extension = extension;
+                    j.total = total;
+                    j.stage = "Downloading".into();
+                }
+                Update::Progress { bytes, total } => {
+                    j.bytes = bytes;
+                    j.total = total;
+                    persist = false;
+                }
+                Update::Stage { stage } if matches!(stage.as_str(), "Merging" | "Validating") => {
+                    j.stage = stage
+                }
+                Update::Stage { .. } => return Err("Unknown worker stage".into()),
+                Update::Error { message } => return Err(message),
+                Update::Ready { extension } => ready = Some(extension),
+            }
+            if persist {
+                q.save(i)?;
+            }
+            drop(q);
+            self.notify();
+        }
+        let mut q = self.queue.lock().unwrap();
+        let i = q.index(&job.id)?;
+        if q.jobs[i].stage == "Canceled" {
+            return Ok(());
+        }
+        let status = q
+            .children
+            .get_mut(&job.id)
+            .unwrap()
+            .wait()
+            .map_err(message)?;
+        if !status.success() {
+            return Err("Download worker exited before finishing.".into());
+        }
+        let ext = ready.ok_or("Worker exited without a verified output file")?;
+        q.publish(i, &work, &ext)
+    }
+    pub fn playlist(&self, id: &str) -> Result<serde_json::Value> {
+        if !(2..=128).contains(&id.len())
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        {
+            return Err("Invalid playlist ID".into());
+        }
+        let result = Command::new(&self.worker)
+            .args(["playlist", id])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(message)?;
+        let payload: serde_json::Value = serde_json::from_slice(&result.stdout)
+            .map_err(|_| "Cannot read playlist".to_string())?;
+        if !result.status.success() {
+            return Err(payload["message"]
+                .as_str()
+                .unwrap_or("Playlist unavailable")
+                .into());
+        }
+        Ok(payload)
+    }
+    pub fn shutdown(&self) {
+        let mut q = self.queue.lock().unwrap();
+        q.stopping = true;
+        for child in q.children.values_mut() {
+            let _ = child.kill();
+        }
+    }
+}

@@ -1,0 +1,75 @@
+use std::fs;
+use tempfile::tempdir;
+use tubedrawer::queue::{Queue, Settings};
+
+#[test]
+fn queue_settings_and_destination_snapshots_survive_relaunch() {
+    let root = tempdir().unwrap();
+    let folder = root.path().join("Downloads");
+    let mut q = Queue::open(root.path(), folder.clone()).unwrap();
+    assert_eq!(q.settings.limit, 2);
+    let ids = (0..5).map(|n| format!("AAAAAAAAAA{n}")).collect::<Vec<_>>();
+    q.enqueue(ids.clone(), "best".into()).unwrap();
+    q.enqueue(ids.clone(), "best".into()).unwrap();
+    assert_eq!(q.jobs.len(), 5);
+    for n in 0..2 {
+        let i = q.next().unwrap();
+        assert_eq!(i, n);
+        q.jobs[i].stage = "Reading".into();
+        q.running.insert(q.jobs[i].id.clone());
+        q.save(i).unwrap();
+    }
+    assert!(q.next().is_none());
+    q.preferences(Settings {
+        folder: root.path().join("Other"),
+        limit: 3,
+        appearance: "dark".into(),
+    })
+    .unwrap();
+    assert_eq!(q.next(), Some(2));
+    q.preferences(Settings {
+        folder: root.path().join("Other"),
+        limit: 1,
+        appearance: "dark".into(),
+    })
+    .unwrap();
+    assert!(q.next().is_none());
+    drop(q);
+    let q = Queue::open(root.path(), folder.clone()).unwrap();
+    assert_eq!(q.settings.limit, 1);
+    assert_eq!(q.settings.appearance, "dark");
+    assert_eq!(q.jobs[0].folder, folder);
+    assert_eq!(q.jobs[0].stage, "Interrupted");
+    assert_eq!(q.jobs[2].stage, "Queued");
+}
+#[test]
+fn publish_preserves_existing_files_and_recovers_after_link_creation() {
+    let root = tempdir().unwrap();
+    let dest = root.path().join("Downloads");
+    fs::create_dir(&dest).unwrap();
+    let mut q = Queue::open(root.path(), dest.clone()).unwrap();
+    q.enqueue(vec!["abcdefghijk".into()], "best".into())
+        .unwrap();
+    let work = dest.join(".tubedrawer-test");
+    fs::create_dir(&work).unwrap();
+    let src = work.join("result.mp4");
+    fs::write(&src, "new").unwrap();
+    fs::write(dest.join("film.mp4"), "original").unwrap();
+    q.jobs[0].title = "film".into();
+    q.jobs[0].work = Some(work.clone());
+    q.publish(0, &work, "mp4").unwrap();
+    assert_eq!(
+        fs::read_to_string(dest.join("film.mp4")).unwrap(),
+        "original"
+    );
+    assert_eq!(
+        fs::read_to_string(dest.join("film (2).mp4")).unwrap(),
+        "new"
+    );
+    q.jobs[0].stage = "Publishing".into();
+    q.save(0).unwrap();
+    drop(q);
+    let q = Queue::open(root.path(), dest).unwrap();
+    assert_eq!(q.jobs[0].stage, "Completed");
+    assert!(!work.exists());
+}

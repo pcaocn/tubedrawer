@@ -1,0 +1,44 @@
+{
+  "name": "tubedrawer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "npm@11.19.1",
+  "engines": {
+    "node": ">=24.22.3"
+  },
+  "allowScripts": {
+    "bun": true
+  },
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build --target aarch64-apple-darwin",
+    "build:ui": "tsc --noEmit && vite build",
+    "build:worker": "node scripts/worker.mjs",
+    "prepare:dev": "npm run build:worker && vite --host 127.0.0.1 --port 1420 --strictPort",
+    "prepare:release": "npm run build:ui && npm run build:worker",
+    "test": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/plugin-clipboard-manager": "2.5.0",
+    "@tauri-apps/plugin-dialog": "2.9.0",
+    "googlevideo": "5.1.0",
+    "mediabunny": "1.66.5",
+    "quickjs-emscripten-core": "0.32.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "youtubei.js": "18.3.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "bun": "1.4.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  }
+}

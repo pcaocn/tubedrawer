@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TubeDrawer",
+  "version": "0.1.0",
+  "identifier": "io.github.pcaocn.tubedrawer",
+  "build": {
+    "beforeDevCommand": "npm run prepare:dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run prepare:release",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "TubeDrawer",
+        "width": 940,
+        "height": 660,
+        "minWidth": 660,
+        "minHeight": 440,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' https://i.ytimg.com data:; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "externalBin": [
+      "binaries/tubedrawer-worker"
+    ],
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.icns"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "13.0"
+    }
+  }
+}
