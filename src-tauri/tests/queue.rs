@@ -73,3 +73,29 @@ fn publish_preserves_existing_files_and_recovers_after_link_creation() {
     assert_eq!(q.jobs[0].stage, "Completed");
     assert!(!work.exists());
 }
+
+#[test]
+fn removing_a_failed_job_persists_and_leaves_other_jobs_and_files_intact() {
+    let root = tempdir().unwrap();
+    let folder = root.path().join("Downloads");
+    fs::create_dir(&folder).unwrap();
+    let existing = folder.join("original.mp4");
+    fs::write(&existing, "existing file").unwrap();
+    let mut q = Queue::open(root.path(), folder.clone()).unwrap();
+    q.enqueue(vec!["abcdefghijk".into(), "ABCDEFGHIJK".into()], "best".into())
+        .unwrap();
+    let failed = q.jobs[0].id.clone();
+    let queued = q.jobs[1].id.clone();
+    assert!(q.remove_failed(&queued).is_err());
+    q.jobs[0].stage = "Failed".into();
+    q.jobs[0].file = Some(existing.clone());
+    q.save(0).unwrap();
+    q.remove_failed(&failed).unwrap();
+    q.remove_failed(&failed).unwrap();
+    assert_eq!(q.jobs.len(), 1);
+    drop(q);
+    let q = Queue::open(root.path(), folder).unwrap();
+    assert_eq!(q.jobs.len(), 1);
+    assert_eq!(q.jobs[0].id, queued);
+    assert_eq!(fs::read_to_string(existing).unwrap(), "existing file");
+}

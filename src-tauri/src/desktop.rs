@@ -39,6 +39,12 @@ fn cancel(runtime: State<Runtime>, id: String) -> Result<()> {
     runtime.cancel(&id)
 }
 #[tauri::command]
+fn remove_failed(runtime: State<Runtime>, id: String) -> Result<()> {
+    runtime.queue.lock().unwrap().remove_failed(&id)?;
+    runtime.notify();
+    Ok(())
+}
+#[tauri::command]
 fn retry(runtime: State<Runtime>, id: String) -> Result<()> {
     runtime.retry(&id)
 }
@@ -156,7 +162,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            snapshot, enqueue, settings, cancel, retry, playlist, open_item, open_video
+            snapshot, enqueue, settings, cancel, retry, remove_failed, playlist, open_item, open_video
         ])
         .build(tauri::generate_context!())
         .expect("Unable to start TubeDrawer");

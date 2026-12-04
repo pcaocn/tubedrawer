@@ -231,6 +231,19 @@ impl Queue {
         self.jobs.extend(added);
         Ok(())
     }
+    pub fn remove_failed(&mut self, id: &str) -> Result<()> {
+        let Some(i) = self.jobs.iter().position(|job| job.id == id) else {
+            return Ok(());
+        };
+        if self.jobs[i].stage != "Failed" || self.running.contains(id) {
+            return Err("Only failed downloads can be removed".into());
+        }
+        self.db
+            .execute("DELETE FROM jobs WHERE id = ?1", [id])
+            .map_err(message)?;
+        self.jobs.remove(i);
+        Ok(())
+    }
     pub fn next(&self) -> Option<usize> {
         if self.stopping || self.running.len() >= self.settings.limit {
             return None;

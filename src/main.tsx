@@ -166,13 +166,19 @@ function App() {
             ),
           },
         ];
-  function toggle() {
-    const dark =
-      appearance === "dark" ||
-      (appearance === "system" &&
-        matchMedia("(prefers-color-scheme: dark)").matches);
-    save({ appearance: dark ? "light" : "dark" });
-  }
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => setSystemDark(media.matches);
+    media.addEventListener("change", sync);
+    sync();
+    return () => media.removeEventListener("change", sync);
+  }, []);
+  const dark = appearance === "dark" || (appearance === "system" && systemDark);
+  const nextAppearance = dark ? "light" : "dark";
+  const toggleLabel = `Switch to ${nextAppearance} appearance`;
   return (
     <div
       className={"app" + (drag ? " dragging" : "")}
@@ -223,11 +229,11 @@ function App() {
           <div className="actions">
             <div className="appearance">
               <button
-                aria-label="Toggle light and dark appearance"
-                title="Toggle appearance"
-                onClick={toggle}
+                aria-label={toggleLabel}
+                title={toggleLabel}
+                onClick={() => save({ appearance: nextAppearance })}
               >
-                <Icon name="theme" size={16} />
+                <Icon name={dark ? "moon" : "sun"} size={16} />
               </button>
               <button
                 aria-label="Appearance options"
@@ -480,6 +486,16 @@ function Row({
           }
         >
           <Icon name={complete ? "folder" : stopped ? "retry" : "cancel"} />
+        </button>
+      )}
+      {j.stage === "Failed" && (
+        <button
+          className="icon"
+          title="Remove from queue"
+          aria-label={`Remove ${j.title} from queue`}
+          onClick={() => call("remove_failed", { id: j.id })}
+        >
+          <Icon name="trash" />
         </button>
       )}
     </article>
