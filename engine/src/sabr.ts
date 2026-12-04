@@ -1,5 +1,27 @@
 import type { SabrStream } from "googlevideo/sabr-stream";
 
+// YouTube.js processes the player URL, then inserts its release-time WEB
+// version. Use the version from the player session that issued this URL.
+export function webStreamSession(
+  offered: string,
+  resolved: string,
+  sessionVersion: string,
+) {
+  const source = new URL(offered);
+  const endpoint = new URL(resolved);
+  const offeredVersion = source.searchParams.get("cver");
+  const version = offeredVersion ?? sessionVersion;
+  const signed = ["sparams", "lsparams"].some((key) =>
+    source.searchParams.get(key)?.split(",").includes("cver"),
+  );
+  if (signed && offeredVersion === null) {
+    endpoint.searchParams.delete("cver");
+  } else {
+    endpoint.searchParams.set("cver", version);
+  }
+  return { endpoint: endpoint.href, version };
+}
+
 export class VerificationRejected extends Error {
   constructor() {
     super("YouTube declined verification for this download.");

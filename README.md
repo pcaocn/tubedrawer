@@ -35,7 +35,9 @@ Tests cover URL classification, source-quality selection, muxing real video/audi
 src-tauri/binaries/tubedrawer-worker-aarch64-apple-darwin --self-test tests/fixtures
 ```
 
-For a live check, create an empty working directory and run the worker with `download VIDEO_ID best DIRECTORY`. It reports stages as JSON lines and writes the validated result there. The desktop app handles staging cleanup and final filenames.
+Run `npm run check:download -- "YOUTUBE_VIDEO_URL"` for a live check of the production worker source. Add `--compare` to run a separately installed yt-dlp on the same video and network. This development command checks the output files for audio and video packets, prints each result, and removes its temporary files. The app and its build do not use yt-dlp or Python.
+
+To retain a live output or inspect individual events, create an empty working directory and run the worker with `download VIDEO_ID best DIRECTORY`. It reports stages as JSON lines and writes the validated result there. The desktop app handles staging cleanup and final filenames.
 
 ## Current scope
 

@@ -18,6 +18,7 @@
     "build:worker": "node scripts/worker.ts",
     "prepare:dev": "npm run build:worker && vite --host 127.0.0.1 --port 1420 --strictPort",
     "prepare:release": "npm run build:ui && npm run build:worker",
+    "check:download": "node scripts/check-download.ts",
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {

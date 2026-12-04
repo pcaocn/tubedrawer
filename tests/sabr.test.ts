@@ -4,7 +4,11 @@ import { SabrStream } from "googlevideo/sabr-stream";
 import { CompositeBuffer, UmpWriter } from "googlevideo/ump";
 import { StreamProtectionStatus, UMPPartId } from "googlevideo/protos";
 import { buildSabrFormat } from "googlevideo/utils";
-import { startSabrDownload, VerificationRejected } from "../engine/src/sabr.ts";
+import {
+  startSabrDownload,
+  VerificationRejected,
+  webStreamSession,
+} from "../engine/src/sabr.ts";
 import { verificationRejected } from "../src/types.ts";
 
 const video = buildSabrFormat({
@@ -94,4 +98,31 @@ test("the queue recognizes old and new verification errors and keeps other failu
     }),
   );
   assert.ok(!verificationRejected({ ...failure, stage: "Canceled" }));
+});
+
+test("stream URL and request body use the same issued web-player version", () => {
+  const raw =
+    "https://media.example/videoplayback?c=WEB&sig=original&n=offered";
+  const resolved = raw.replace("n=offered", "n=resolved&cver=old");
+  const session = webStreamSession(raw, resolved, "current");
+  const endpoint = new URL(session.endpoint);
+  assert.equal(endpoint.searchParams.get("cver"), "current");
+  assert.equal(session.version, "current");
+  assert.equal(endpoint.searchParams.get("n"), "resolved");
+  assert.equal(endpoint.searchParams.get("sig"), "original");
+  for (const signed of ["sparams", "lsparams"]) {
+    const issued = webStreamSession(
+      raw + "&cver=issued&" + signed + "=cver",
+      resolved,
+      "current",
+    );
+    assert.equal(new URL(issued.endpoint).searchParams.get("cver"), "issued");
+    assert.equal(issued.version, "issued");
+    const absent = webStreamSession(
+      raw + "&" + signed + "=cver",
+      resolved,
+      "current",
+    );
+    assert.equal(new URL(absent.endpoint).searchParams.has("cver"), false);
+  }
 });

@@ -3,7 +3,7 @@ import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 import variant from "@jitl/quickjs-singlefile-cjs-release-sync";
 import { SabrStream } from "googlevideo/sabr-stream";
 import { buildSabrFormat, Logger } from "googlevideo/utils";
-import { startSabrDownload } from "./sabr.ts";
+import { startSabrDownload, webStreamSession } from "./sabr.ts";
 import { chooseTracks, type Quality } from "./formats.ts";
 
 Log.setLevel(Log.Level.NONE);
@@ -115,14 +115,19 @@ export async function inspect(id: string, quality: Quality) {
       );
       if (!config || !endpoint)
         throw new Error("YouTube did not provide the streaming configuration.");
+      const session = webStreamSession(
+        data.server_abr_streaming_url,
+        endpoint,
+        yt.session.context.client.clientVersion,
+      );
       const stream = new SabrStream({
         videoId: id,
-        serverAbrStreamingUrl: endpoint,
+        serverAbrStreamingUrl: session.endpoint,
         videoPlaybackUstreamerConfig: config,
         formats: data.adaptive_formats.map(buildSabrFormat),
         clientInfo: {
           clientName: 1,
-          clientVersion: yt.session.context.client.clientVersion,
+          clientVersion: session.version,
         },
       });
       return startSabrDownload(stream, {
