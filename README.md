@@ -2,6 +2,8 @@
 
 A minimalist YouTube downloader for Apple Silicon Macs. The first development build has a React/TypeScript window, a Rust queue backed by SQLite, and a self-contained TypeScript media worker.
 
+Successful [Apple Silicon builds](https://github.com/pcaocn/tubedrawer/actions/workflows/macos.yml) include a downloadable **TubeDrawer-arm64** development artifact. The app bundles its media worker. These development builds are not notarized.
+
 ## Run on a Mac
 
 Install the Xcode Command Line Tools, Rust via rustup, and the Node version in `.nvmrc`. From the repository root:

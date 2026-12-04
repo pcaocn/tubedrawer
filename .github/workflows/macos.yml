@@ -27,3 +27,10 @@ jobs:
           lipo -verify_arch arm64 "$app/Contents/MacOS/$main"
           lipo -verify_arch arm64 "$app/Contents/MacOS/tubedrawer-worker"
           "$app/Contents/MacOS/tubedrawer-worker" --self-test "$PWD/tests/fixtures"
+      - name: Archive the verified development app
+        run: ditto -c -k --sequesterRsrc --keepParent src-tauri/target/aarch64-apple-darwin/release/bundle/macos/TubeDrawer.app TubeDrawer-arm64.zip
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: TubeDrawer-arm64
+          path: TubeDrawer-arm64.zip
+          if-no-files-found: error
