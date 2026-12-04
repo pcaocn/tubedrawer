@@ -31,6 +31,8 @@ pub struct Job {
     pub folder: PathBuf,
     pub stage: String,
     pub error: Option<String>,
+    #[serde(default)]
+    pub error_code: Option<String>,
     pub file: Option<PathBuf>,
     pub resolution: u32,
     pub extension: String,
@@ -208,6 +210,7 @@ impl Queue {
                 folder: self.settings.folder.clone(),
                 stage: "Queued".into(),
                 error: None,
+                error_code: None,
                 file: None,
                 resolution: 0,
                 extension: String::new(),

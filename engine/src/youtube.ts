@@ -3,6 +3,7 @@ import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 import variant from "@jitl/quickjs-singlefile-cjs-release-sync";
 import { SabrStream } from "googlevideo/sabr-stream";
 import { buildSabrFormat, Logger } from "googlevideo/utils";
+import { startSabrDownload } from "./sabr.ts";
 import { chooseTracks, type Quality } from "./formats.ts";
 
 Log.setLevel(Log.Level.NONE);
@@ -124,17 +125,12 @@ export async function inspect(id: string, quality: Quality) {
           clientVersion: yt.session.context.client.clientVersion,
         },
       });
-      const opened = stream.start({
+      return startSabrDownload(stream, {
         videoFormat: buildSabrFormat(video),
         audioFormat: buildSabrFormat(audio),
         isPostLiveDvr: false,
         maxRetries: 1,
       });
-      return {
-        video: opened.videoStream,
-        audio: opened.audioStream,
-        stop: () => stream.abort(),
-      };
     }
     return {
       video: await info.download({

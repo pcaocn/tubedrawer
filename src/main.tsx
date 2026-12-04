@@ -12,6 +12,7 @@ import { PlaylistSheet } from "./PlaylistSheet";
 import {
   qualities,
   byteSize,
+  verificationRejected,
   type Job,
   type Settings,
   type Snapshot,
@@ -411,6 +412,7 @@ function Row({
   const percent = j.total
     ? Math.min(100, Math.floor((100 * j.bytes) / j.total))
     : null;
+  const rejected = verificationRejected(j);
   const label = complete ? "Reveal in Finder" : stopped ? "Retry" : "Cancel";
   return (
     <article
@@ -444,7 +446,9 @@ function Row({
         {down && <progress max="100" value={percent ?? undefined} />}
         {!complete && (
           <span className={j.error ? "status failed" : "status"}>
-            {j.error ||
+            {(rejected
+              ? "YouTube declined verification for this download."
+              : j.error) ||
               (down
                 ? [
                     percent === null ? byteSize(j.bytes) : percent + "%",
@@ -459,19 +463,25 @@ function Row({
           </span>
         )}
       </div>
-      <button
-        className="icon"
-        title={label}
-        aria-label={label + " " + j.title}
-        onClick={() =>
-          call(
-            complete ? "open_item" : stopped ? "retry" : "cancel",
-            complete ? { id: j.id, reveal: true } : { id: j.id },
-          )
-        }
-      >
-        <Icon name={complete ? "folder" : stopped ? "retry" : "cancel"} />
-      </button>
+      {rejected ? (
+        <button onClick={() => call("open_video", { id: j.id })}>
+          Open on YouTube
+        </button>
+      ) : (
+        <button
+          className="icon"
+          title={label}
+          aria-label={label + " " + j.title}
+          onClick={() =>
+            call(
+              complete ? "open_item" : stopped ? "retry" : "cancel",
+              complete ? { id: j.id, reveal: true } : { id: j.id },
+            )
+          }
+        >
+          <Icon name={complete ? "folder" : stopped ? "retry" : "cancel"} />
+        </button>
+      )}
     </article>
   );
 }

@@ -41,4 +41,6 @@ For a live check, create an empty working directory and run the worker with `dow
 
 This first build supports public, on-demand video, combined or separate tracks, playlists, and manual retry. MP4 or WebM is selected from the available tracks. The worker supports direct streams and YouTube's SABR transport. Some sources or networks may deny media delivery. A live probe during development resolved titles and formats but received HTTP 403 from the media host. Successful media-file verification used local fixtures.
 
+When YouTube rejects verification, TubeDrawer ends the transfer on the first rejection and offers **Open on YouTube**. The original watch page opens in your default browser. Other failed downloads retain their Retry action.
+
 Interrupted jobs can be retried from the beginning. Byte-range resume, scheduled retry/backoff, incremental playlist presentation, and audio-only export are follow-up work in [PLAN.md](PLAN.md).

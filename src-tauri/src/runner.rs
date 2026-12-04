@@ -36,6 +36,7 @@ enum Update {
     },
     Error {
         message: String,
+        code: Option<String>,
     },
 }
 impl Runtime {
@@ -99,6 +100,7 @@ impl Runtime {
         job.bytes = 0;
         job.total = 0;
         job.error = None;
+        job.error_code = None;
         job.file = None;
         q.save(i)?;
         drop(q);
@@ -196,7 +198,10 @@ impl Runtime {
                     j.stage = stage
                 }
                 Update::Stage { .. } => return Err("Unknown worker stage".into()),
-                Update::Error { message } => return Err(message),
+                Update::Error { message, code } => {
+                    j.error_code = code;
+                    return Err(message);
+                }
                 Update::Ready { extension } => ready = Some(extension),
             }
             if persist {

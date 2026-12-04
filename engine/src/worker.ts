@@ -1,6 +1,7 @@
 import { open, rename, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { VerificationRejected } from "./sabr.ts";
 import { inspect, playlist } from "./youtube.ts";
 import { mergeTracks, validateMedia } from "./media.ts";
 
@@ -103,6 +104,11 @@ main().catch((err) => {
   const message = String(err?.message ?? err)
     .replace(/https?:\/\/[^\s]+/g, "[media URL]")
     .slice(0, 350);
-  emit({ kind: "error", message });
+  emit({
+    kind: "error",
+    code:
+      err instanceof VerificationRejected ? "verification_rejected" : undefined,
+    message,
+  });
   process.exitCode = 1;
 });

@@ -5,7 +5,7 @@ use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
 };
 use tubedrawer::{
-    queue::{Job, Queue, Result, Settings, message},
+    queue::{Job, Queue, Result, Settings, message, valid_video},
     runner::Runtime,
 };
 
@@ -48,6 +48,24 @@ async fn playlist(runtime: State<'_, Runtime>, id: String) -> Result<serde_json:
     tauri::async_runtime::spawn_blocking(move || r.playlist(&id))
         .await
         .map_err(message)?
+}
+#[tauri::command]
+fn open_video(runtime: State<Runtime>, id: String) -> Result<()> {
+    let video = {
+        let q = runtime.queue.lock().unwrap();
+        q.jobs[q.index(&id)?].video.clone()
+    };
+    if !valid_video(&video) {
+        return Err("Invalid YouTube video ID".into());
+    }
+    let status = Command::new("/usr/bin/open")
+        .arg(format!("https://www.youtube.com/watch?v={video}"))
+        .status()
+        .map_err(message)?;
+    if !status.success() {
+        return Err("macOS could not open this video".into());
+    }
+    Ok(())
 }
 #[tauri::command]
 fn open_item(runtime: State<Runtime>, id: Option<String>, reveal: bool) -> Result<()> {
@@ -138,7 +156,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            snapshot, enqueue, settings, cancel, retry, playlist, open_item
+            snapshot, enqueue, settings, cancel, retry, playlist, open_item, open_video
         ])
         .build(tauri::generate_context!())
         .expect("Unable to start TubeDrawer");
