@@ -33,6 +33,8 @@ pub struct Job {
     #[serde(default)]
     pub error_code: Option<String>,
     pub file: Option<PathBuf>,
+    #[serde(default)]
+    pub file_inode: Option<u64>,
     pub resolution: u32,
     pub extension: String,
     pub bytes: u64,
@@ -66,6 +68,7 @@ pub struct Queue {
     pub children: HashMap<String, Child>,
     pub running: HashSet<String>,
     pub stopping: bool,
+    staging: PathBuf,
     _instance: fs::File,
 }
 pub fn valid_video(s: &str) -> bool {
@@ -109,7 +112,10 @@ impl Queue {
                 appearance: "system".into(),
             },
         };
+        let staging = dir.join("Transfers");
+        fs::create_dir_all(&staging).map_err(message)?;
         let mut q = Self {
+            staging,
             db,
             jobs,
             settings,
@@ -146,7 +152,8 @@ impl Queue {
                 q.save(i)?;
             }
             if let Some(work) = q.jobs[i].work.take() {
-                if work.parent() == Some(q.jobs[i].folder.as_path())
+                if (work.parent() == Some(q.jobs[i].folder.as_path())
+                    || work.parent() == Some(q.staging.as_path()))
                     && work
                         .file_name()
                         .and_then(|s| s.to_str())
@@ -158,6 +165,15 @@ impl Queue {
             }
         }
         Ok(q)
+    }
+    pub fn transfer_dir(&self, destination: &Path) -> Result<tempfile::TempDir> {
+        // Publishing uses an atomic, no-overwrite hard link. On a separate volume
+        // stage on that volume. For local Downloads, helpers only see app-owned files.
+        let same_volume = fs::metadata(destination).map_err(message)?.dev()
+            == fs::metadata(&self.staging).map_err(message)?.dev();
+        let parent = if same_volume { self.staging.as_path() } else { destination };
+        tempfile::Builder::new().prefix(".tubedrawer-").tempdir_in(parent)
+            .map_err(|e| format!("Cannot create a transfer folder in {}: {e}", parent.display()))
     }
     pub fn save(&self, i: usize) -> Result<()> {
         let j = &self.jobs[i];
@@ -209,6 +225,7 @@ impl Queue {
                 error: None,
                 error_code: None,
                 file: None,
+                file_inode: None,
                 resolution: 0,
                 extension: String::new(),
                 bytes: 0,
@@ -260,6 +277,7 @@ impl Queue {
             return Err("Unsupported output type".into());
         }
         let source = work.join(format!("result.{ext}"));
+        let inode = fs::metadata(&source).map_err(message)?.ino();
         let title: String = self.jobs[i]
             .title
             .chars()
@@ -290,6 +308,7 @@ impl Queue {
             let dst = self.jobs[i].folder.join(filename);
             self.jobs[i].stage = "Publishing".into();
             self.jobs[i].file = Some(dst.clone());
+            self.jobs[i].file_inode = Some(inode);
             self.jobs[i].extension = ext.into();
             self.save(i)?;
             match fs::hard_link(&source, &dst) {

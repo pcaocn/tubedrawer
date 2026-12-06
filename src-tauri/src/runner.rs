@@ -3,7 +3,7 @@ use crate::queue::{Job, Queue, Result, message};
 use serde::Deserialize;
 use std::{
     io::{BufRead, BufReader},
-    os::unix::process::CommandExt,
+    os::unix::{fs::MetadataExt, process::CommandExt},
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
@@ -65,6 +65,62 @@ impl Runtime {
     }
     pub fn notify(&self) {
         (self.changed)();
+    }
+    pub fn monitor_completed(&self) {
+        let runtime = self.clone();
+        thread::spawn(move || loop {
+            if runtime.queue.lock().unwrap().stopping {
+                break;
+            }
+            match runtime.refresh_completed() {
+                Ok(true) => runtime.notify(),
+                Err(error) => eprintln!("Cannot refresh completed downloads: {error}"),
+                Ok(false) => {}
+            }
+            thread::sleep(std::time::Duration::from_secs(5));
+        });
+    }
+
+    pub fn refresh_completed(&self) -> Result<bool> {
+        // Network volumes and macOS permission checks can block. Probe files outside
+        // the scheduler lock so active downloads can continue to report progress.
+        let files: Vec<_> = {
+            let q = self.queue.lock().unwrap();
+            q.jobs.iter()
+                .filter(|j| j.stage == "Completed" && !q.running.contains(&j.id))
+                .filter_map(|j| Some((j.id.clone(), j.file.clone()?, j.file_inode)))
+                .collect()
+        };
+        let mut removed = false;
+        for (id, path, saved_inode) in files {
+            let inode = match std::fs::metadata(&path) {
+                Ok(m) if m.is_file() => Some(m.ino()),
+                Ok(_) => None,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    // An unavailable destination (e.g. an unplugged disk) can
+                    // make every child appear missing. Keep its history for now.
+                    if !path.parent().is_some_and(|parent| parent.is_dir()) {
+                        continue;
+                    }
+                    None
+                }
+                Err(_) => continue,
+            };
+            if inode.is_some() && saved_inode == inode {
+                continue;
+            }
+            let mut q = self.queue.lock().unwrap();
+            let Ok(i) = q.index(&id) else { continue };
+            if saved_inode.is_none() && inode.is_some() {
+                // Older history records have only a path. Learn the file identity.
+                q.jobs[i].file_inode = inode;
+                q.save(i)?;
+            } else {
+                q.remove_record(&id)?;
+                removed = true;
+            }
+        }
+        Ok(removed)
     }
     pub fn set_tools_ready(&self, ready: bool) {
         self.tools_ready.store(ready, Ordering::Release);
@@ -172,15 +228,7 @@ impl Runtime {
             if q.stopping || q.jobs[i].stage != "Reading" {
                 return Err("Download stopped".into());
             }
-            let dir = tempfile::Builder::new()
-                .prefix(".tubedrawer-")
-                .tempdir_in(&job.folder)
-                .map_err(|e| {
-                    format!(
-                        "Cannot create a working folder in {}: {e}",
-                        job.folder.display()
-                    )
-                })?;
+            let dir = q.transfer_dir(&job.folder)?;
             let work = dir.path().to_owned();
             q.jobs[i].work = Some(work.clone());
             q.save(i)?;

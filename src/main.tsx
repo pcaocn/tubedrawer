@@ -195,8 +195,6 @@ function App() {
     return () => media.removeEventListener("change", sync);
   }, []);
   const dark = appearance === "dark" || (appearance === "system" && systemDark);
-  const nextAppearance = dark ? "light" : "dark";
-  const toggleLabel = `Switch to ${nextAppearance} appearance`;
   return (
     <div
       className={"app" + (drag ? " dragging" : "")}
@@ -250,27 +248,31 @@ function App() {
             </small>
           )}
           <div className="actions">
-            <div className="appearance">
-              <button
-                aria-label={toggleLabel}
-                title={toggleLabel}
-                onClick={() => save({ appearance: nextAppearance })}
-              >
-                <Icon name={dark ? "moon" : "sun"} size={16} />
-              </button>
+            <div className="appearance"
+              onBlur={e => {
+                if (!e.currentTarget.contains(e.relatedTarget)) setThemeMenu(false);
+              }}
+              onKeyDown={e => {
+                if (themeMenu && e.key === "Escape") {
+                  setThemeMenu(false);
+                  e.currentTarget.querySelector("button")?.focus();
+                }
+              }}>
               <button
                 aria-label="Appearance options"
+                title={`Appearance · ${appearance}`}
+                aria-controls="appearance-options"
                 aria-expanded={themeMenu}
                 onClick={() => setThemeMenu(!themeMenu)}
               >
-                {appearance[0].toUpperCase() + appearance.slice(1)}
-                <Icon name="down" size={12} />
+                <Icon name={dark ? "moon" : "sun"} size={16} />
               </button>
               {themeMenu && (
-                <div className="appearance-menu">
+                <div id="appearance-options" className="appearance-menu" role="group" aria-label="Appearance">
                   {(["system", "light", "dark"] as Appearance[]).map((a) => (
                     <button
                       key={a}
+                      aria-pressed={appearance === a}
                       onClick={() => {
                         save({ appearance: a });
                         setThemeMenu(false);

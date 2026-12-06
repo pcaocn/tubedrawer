@@ -26,6 +26,7 @@ jobs:
         run: |
           app=src-tauri/target/aarch64-apple-darwin/release/bundle/macos/TubeDrawer.app
           main=$(/usr/libexec/PlistBuddy -c "Print CFBundleExecutable" "$app/Contents/Info.plist")
+          /usr/libexec/PlistBuddy -c "Print NSDownloadsFolderUsageDescription" "$app/Contents/Info.plist"
           lipo "$app/Contents/MacOS/$main" -verify_arch arm64
           # Tauri indexes embedded assets by path. Require the current Vite entry point.
           entry=$(grep -oE '/assets/[^"]+\.js' dist/index.html)

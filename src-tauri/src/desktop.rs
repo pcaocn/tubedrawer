@@ -166,6 +166,7 @@ pub fn run() {
                 let _ = handle.emit("queue-changed", ());
             });
             app.manage(runtime.clone());
+            runtime.monitor_completed();
             runtime.set_tools_ready(tools::status().missing.is_empty());
             Ok(())
         })
