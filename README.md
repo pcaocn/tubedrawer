@@ -22,7 +22,7 @@ In **Completed**, choose **Combine videos…**. Check clips in playback order, u
 
 ## Combine finished MP3s
 
-In **Completed**, choose **Combine MP3s…** (or **Combine files… → MP3 audio**). Select the tracks in playback order, then choose **Save combined MP3…**. Tracks with matching sample rates and channel counts are joined directly, including tracks with different bitrates. When conversion is needed, TubeDrawer retains stereo if present and selects a compatible sample rate that keeps as many tracks as possible. Only tracks needing conversion are encoded at 320 kb/s. The result is saved to a new file.
+In **Completed**, choose **Combine MP3s…** (or **Combine files… → MP3 audio**). Select the tracks in playback order, then choose **Save combined MP3…**. Tracks with matching sample rates and channel counts are joined directly, including tracks with different bitrates. When conversion is needed, TubeDrawer retains stereo if present and selects a compatible sample rate that keeps as many tracks as possible. Only tracks needing conversion are encoded at the highest bitrate among the selected files. For variable-bitrate files, TubeDrawer uses the reported average and chooses the closest supported MP3 encoding rate. The result is saved to a new file.
 
 ## Build
 

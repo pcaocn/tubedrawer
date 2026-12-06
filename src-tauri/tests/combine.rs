@@ -158,39 +158,50 @@ fn combines_mp3_packets_and_only_converts_incompatible_tracks() {
             video: String::new(),
         }
     };
-    let inputs = [
-        make("part 'two'.mp3", 440, 44100, "2", "128k"),
-        make("part one.mp3", 220, 44100, "2", "192k"),
-        make("mono.mp3", 880, 24000, "1", "96k"),
-    ];
-    let out = root.path().join("first.mp3");
-    let mut expected = packets(&inputs[0].path, "a");
-    expected.extend(packets(&inputs[1].path, "a"));
-    assert_eq!(export(&inputs[..2], &out, false, || false).unwrap(), 0);
-    assert_eq!(packets(&out, "a"), expected);
-    let mixed = root.path().join("mixed.mp3");
-    assert_eq!(export(&inputs, &mixed, false, || false).unwrap(), 1);
-    let joined = packets(&mixed, "a");
-    assert!(joined.len() > expected.len() && joined.starts_with(&expected));
-    // At 44.1 kHz each MPEG-1 Layer III frame holds 1152 samples.
-    // 320 kb/s frames therefore contain either 1044 or 1045 bytes.
-    let sizes = success(
-        tools::command("ffprobe")
-            .unwrap()
-            .args([
-                "-v",
-                "error",
-                "-show_packets",
-                "-show_entries",
-                "packet=size",
-                "-of",
-                "json",
-            ])
-            .arg(&mixed),
-    );
-    let sizes: Value = serde_json::from_slice(&sizes).unwrap();
-    for packet in &sizes["packets"].as_array().unwrap()[expected.len()..] {
-        assert!(matches!(packet["size"].as_str(), Some("1044" | "1045")));
+    for highest in [256, 320] {
+        let inputs = [
+            make(&format!("first-{highest}.mp3"), 440, 44100, "2", "128k"),
+            make(
+                &format!("second-{highest}.mp3"),
+                220,
+                44100,
+                "2",
+                &format!("{highest}k"),
+            ),
+            make(&format!("mono-{highest}.mp3"), 880, 44100, "1", "256k"),
+        ];
+        let out = root.path().join(format!("copied-{highest}.mp3"));
+        let mut expected = packets(&inputs[0].path, "a");
+        expected.extend(packets(&inputs[1].path, "a"));
+        let copy = export(&inputs[..2], &out, false, || false).unwrap();
+        assert_eq!((copy.converted, copy.bitrate_kbps), (0, None));
+        assert_eq!(packets(&out, "a"), expected);
+        let mixed = root.path().join(format!("mixed-{highest}.mp3"));
+        let result = export(&inputs, &mixed, false, || false).unwrap();
+        assert_eq!((result.converted, result.bitrate_kbps), (1, Some(highest)));
+        let joined = packets(&mixed, "a");
+        assert!(joined.len() > expected.len() && joined.starts_with(&expected));
+        // A 44.1 kHz MPEG-1 Layer III frame holds 1152 samples plus optional padding.
+        let frame_size = highest * 1000 * 1152 / (44100 * 8);
+        let sizes = success(
+            tools::command("ffprobe")
+                .unwrap()
+                .args([
+                    "-v",
+                    "error",
+                    "-show_packets",
+                    "-show_entries",
+                    "packet=size",
+                    "-of",
+                    "json",
+                ])
+                .arg(&mixed),
+        );
+        let sizes: Value = serde_json::from_slice(&sizes).unwrap();
+        for packet in &sizes["packets"].as_array().unwrap()[expected.len()..] {
+            let bytes: u32 = packet["size"].as_str().unwrap().parse().unwrap();
+            assert!(bytes == frame_size || bytes == frame_size + 1);
+        }
+        assert!(export(&inputs, &mixed, false, || false).is_err());
     }
-    assert!(export(&inputs, &mixed, false, || false).is_err());
 }

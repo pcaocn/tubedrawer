@@ -379,7 +379,7 @@ impl Runtime {
         }
         Ok(payload)
     }
-    pub fn combine(&self, ids: &[String], destination: PathBuf, fetch_matching: bool) -> Result<usize> {
+    pub fn combine(&self, ids: &[String], destination: PathBuf, fetch_matching: bool) -> Result<crate::combine::CombineResult> {
         let _export = self.combine_lock.try_lock().map_err(|_| "An export is already running")?;
         let sources = {
             let q = self.queue.lock().unwrap();

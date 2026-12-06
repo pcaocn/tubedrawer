@@ -16,6 +16,12 @@ use std::{
     time::Duration,
 };
 
+#[derive(Default, Debug, serde::Serialize)]
+pub struct CombineResult {
+    pub converted: usize,
+    pub bitrate_kbps: Option<u32>,
+}
+
 pub struct Source {
     pub path: PathBuf,
     pub inode: Option<u64>,
@@ -65,8 +71,17 @@ fn execute(mut cmd: Command, stopping: &impl Fn() -> bool) -> Result<Vec<u8>> {
 
 fn probe(path: &Path, stopping: &impl Fn() -> bool) -> Result<(Vec<Value>, f64)> {
     let mut cmd = tools::command("ffprobe")?;
+    // Video compatibility compares stream metadata; bitrate is only needed for MP3 joins.
+    let bitrate = if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mp3"))
+    {
+        "bit_rate,"
+    } else {
+        ""
+    };
     cmd.args(["-v", "error", "-protocol_whitelist", "file", "-show_data_hash", "sha256",
-        "-show_entries", "stream=codec_type,codec_name,profile,level,width,height,pix_fmt,sample_aspect_ratio,color_space,color_range,color_transfer,color_primaries,time_base,sample_rate,channels,channel_layout,extradata_hash:stream_side_data=rotation:format=duration",
+        "-show_entries", &format!("stream={bitrate}codec_type,codec_name,profile,level,width,height,pix_fmt,sample_aspect_ratio,color_space,color_range,color_transfer,color_primaries,time_base,sample_rate,channels,channel_layout,extradata_hash:stream_side_data=rotation:format=duration"),
         "-of", "json"]).arg(path);
     let mut data: Value = serde_json::from_slice(&execute(cmd, stopping)?).map_err(message)?;
     let duration = data["format"]["duration"]
@@ -286,7 +301,7 @@ pub fn export(
     destination: &Path,
     fetch_matching: bool,
     stopping: impl Fn() -> bool,
-) -> Result<usize> {
+) -> Result<CombineResult> {
     export_with(
         sources,
         destination,
@@ -302,7 +317,7 @@ fn export_with(
     fetch_matching: bool,
     stopping: &impl Fn() -> bool,
     fetch: impl Fn(&Source, &Value, &Path) -> Result<()>,
-) -> Result<usize> {
+) -> Result<CombineResult> {
     if sources.len() < 2 {
         return Err("Select at least two completed files.".into());
     }
@@ -346,12 +361,12 @@ fn export_with(
             duration,
         });
     }
-    let (tracks, converted) = if audio {
+    let (tracks, result) = if audio {
         (1, prepare_mp3s(&clips, dir.path(), stopping)?)
     } else {
         (
             prepare_videos(&clips, dir.path(), fetch_matching, stopping, fetch)?,
-            0,
+            CombineResult::default(),
         )
     };
     let mut manifest = String::from("ffconcat version 1.0\n");
@@ -409,7 +424,7 @@ fn export_with(
         return Err("Export interrupted".into());
     }
     temp.persist_noclobber(destination)
-        .map(|_| converted)
+        .map(|_| result)
         .map_err(|e| {
             if e.error.kind() == std::io::ErrorKind::AlreadyExists {
                 collision.into()
@@ -512,7 +527,44 @@ fn prepare_videos(
     Ok(expected.len())
 }
 
-fn prepare_mp3s(clips: &[Clip], dir: &Path, stopping: &impl Fn() -> bool) -> Result<usize> {
+// LAME's available constant bitrates depend on the MPEG sample-rate family.
+// For a VBR source ffprobe reports an average; pick the nearest legal bitrate.
+// Among equally good rates prefer the layout that copies the most tracks.
+fn mp3_conversion_target(formats: &[(u32, u64)], highest_bps: u32) -> ((u32, u64), u32) {
+    const MPEG1: &[u32] = &[
+        32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+    ];
+    const MPEG2: &[u32] = &[8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+    let channels = formats.iter().map(|f| f.1).max().unwrap();
+    let highest_rate = formats.iter().map(|f| f.0).max().unwrap();
+    [
+        8000u32, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000,
+    ]
+    .into_iter()
+    .map(|rate| {
+        let bitrates = match rate {
+            8000..=12000 => &MPEG2[..8], // MPEG-2.5 encoder maximum is 64 kb/s
+            16000..=24000 => MPEG2,
+            _ => MPEG1,
+        };
+        let kbps = *bitrates
+            .iter()
+            .min_by_key(|&&k| (k * 1000).abs_diff(highest_bps))
+            .unwrap();
+        ((rate, channels), kbps)
+    })
+    .min_by_key(|(format, kbps)| {
+        let copies = formats.iter().filter(|&f| f == format).count();
+        (
+            (kbps * 1000).abs_diff(highest_bps),
+            std::cmp::Reverse(copies),
+            format.0.abs_diff(highest_rate),
+        )
+    })
+    .unwrap()
+}
+
+fn prepare_mp3s(clips: &[Clip], dir: &Path, stopping: &impl Fn() -> bool) -> Result<CombineResult> {
     let mut formats = Vec::with_capacity(clips.len());
     for clip in clips {
         let mut audio = clip.streams.iter().filter(|s| s["codec_type"] == "audio");
@@ -533,17 +585,31 @@ fn prepare_mp3s(clips: &[Clip], dir: &Path, stopping: &impl Fn() -> bool) -> Res
         formats.push(format.unwrap());
     }
     let mut target = formats[0];
+    let mut result = CombineResult::default();
+    let mut encoder_rate = String::new();
     if formats.iter().any(|&f| f != target) {
-        // Keep stereo where present. Favor the rate that preserves the most input tracks.
-        // Encoding at 320 kb/s requires an MPEG-1 sample rate.
-        let channels = formats.iter().map(|f| f.1).max().unwrap();
-        target = [32000, 44100, 48000]
-            .into_iter()
-            .map(|rate| (rate, channels))
-            .max_by_key(|f| (formats.iter().filter(|&v| v == f).count(), f.0))
-            .unwrap();
+        let mut highest_bps = 0;
+        for clip in clips {
+            let bps = clip
+                .streams
+                .iter()
+                .find(|s| s["codec_type"] == "audio")
+                .and_then(|s| s["bit_rate"].as_str())
+                .and_then(|s| s.parse::<u32>().ok())
+                .filter(|&v| v > 0)
+                .ok_or_else(|| {
+                    format!(
+                        "Cannot determine the MP3 bitrate of {}.",
+                        name(&clip.source.path)
+                    )
+                })?;
+            highest_bps = highest_bps.max(bps);
+        }
+        let (format, kbps) = mp3_conversion_target(&formats, highest_bps);
+        target = format;
+        result.bitrate_kbps = Some(kbps);
+        encoder_rate = format!("{kbps}k");
     }
-    let mut converted = 0;
     for (i, (clip, format)) in clips.iter().zip(formats).enumerate() {
         let path = dir.join(format!("clip-{i}.mp3"));
         if format == target && clip.streams.len() == 1 {
@@ -568,18 +634,18 @@ fn prepare_mp3s(clips: &[Clip], dir: &Path, stopping: &impl Fn() -> bool) -> Res
                 "-c:a",
                 "libmp3lame",
                 "-b:a",
-                "320k",
+                &encoder_rate,
                 "-ar",
                 &target.0.to_string(),
                 "-ac",
                 &target.1.to_string(),
             ]);
-            converted += 1;
+            result.converted += 1;
         }
         cmd.arg(&path);
         execute(cmd, stopping).map_err(|e| format!("{}: {e}", name(&clip.source.path)))?;
     }
-    Ok(converted)
+    Ok(result)
 }
 
 #[cfg(test)]

@@ -4,6 +4,11 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { Sheet } from "./Sheet";
 import type { DownloadFormat, Job } from "./types";
 
+interface CombineResult {
+  converted: number;
+  bitrate_kbps: number | null;
+}
+
 export function CombineSheet({ jobs, folder, close }: {
   jobs: Job[];
   folder: string;
@@ -18,7 +23,7 @@ export function CombineSheet({ jobs, folder, close }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
-  const [converted, setConverted] = useState(0);
+  const [result, setResult] = useState<CombineResult>();
   const available = new Map(eligible.map(job => [job.id, job]));
   const selected = order.filter(id => available.has(id));
   const ordered = [...selected.map(id => available.get(id)!), ...eligible.filter(job => !selected.includes(job.id))];
@@ -38,7 +43,7 @@ export function CombineSheet({ jobs, folder, close }: {
         filters: [{ name: audio ? "MP3 audio" : "MP4 video", extensions: [format] }],
       });
       if (!destination) return;
-      setConverted(await invoke<number>("combine_completed", { ids: selected, destination, fetchMatching: !audio && fetchMatching }));
+      setResult(await invoke<CombineResult>("combine_completed", { ids: selected, destination, fetchMatching: !audio && fetchMatching }));
       setSaved(destination);
     } catch (e) {
       setError(String(e));
@@ -50,12 +55,12 @@ export function CombineSheet({ jobs, folder, close }: {
   return (
     <Sheet title={audio ? "Combine MP3s" : "Combine videos"} close={close} busy={busy}>
       {saved ? <p role="status" className="export-path">Saved to {saved}
-        {audio && <><br />{converted ? `${converted} ${converted === 1 ? "track was" : "tracks were"} converted at 320 kb/s.` : "All MP3 tracks were copied without re-encoding."}</>}</p> : <>
+        {audio && result && <><br />{result.converted ? `${result.converted} ${result.converted === 1 ? "track was" : "tracks were"} converted at ${result.bitrate_kbps} kb/s.` : "All MP3 tracks were copied without re-encoding."}</>}</p> : <>
         {jobs.some(j => j.format !== format) && <select aria-label="Files to combine" value={format} disabled={busy}
           onChange={e => { setFormat(e.target.value as DownloadFormat); setOrder([]); setError(""); }}>
           <option value="mp4">MP4 video</option><option value="mp3">MP3 audio</option>
         </select>}
-        <p>{audio ? "Select MP3s in playback order. Compatible tracks are copied. Tracks that need a different sample rate or channel count are converted at 320 kb/s." :
+        <p>{audio ? "Select MP3s in playback order. Compatible tracks are copied. Tracks that need a different sample rate or channel count use the highest bitrate in your selection." :
           "Select videos in playback order. FFmpeg copies their existing video and audio tracks."}</p>
         <div className="entries combine-entries">
           {ordered.map((job, index) => {
