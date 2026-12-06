@@ -63,8 +63,8 @@ async function verify(
 try {
   await verify("TubeDrawer", async () => {
     const { stdout } = await exec(
-      "bun",
-      ["engine/src/worker.ts", "download", item.id, "best", dir],
+      "src-tauri/binaries/tubedrawer-worker-aarch64-apple-darwin",
+      ["download", item.id, "best", dir],
       options,
     );
     const last = JSON.parse(stdout.trim().split("\n").at(-1)!);

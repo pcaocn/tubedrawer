@@ -1,6 +1,6 @@
 # TubeDrawer
 
-A minimalist YouTube downloader for Apple Silicon Macs. The first development build has a React/TypeScript window, a Rust queue backed by SQLite, and a self-contained TypeScript media worker.
+A minimalist YouTube downloader for Apple Silicon Macs. The first development build has a React/TypeScript window, a Rust queue backed by SQLite, and a native Rust video download worker.
 
 Successful [Apple Silicon builds](https://github.com/pcaocn/tubedrawer/actions/workflows/macos.yml) include a downloadable **TubeDrawer-arm64** development artifact. The app bundles its media worker. These development builds are not notarized.
 
@@ -13,7 +13,7 @@ npm ci
 npm run dev
 ```
 
-The development command builds the arm64 worker and opens the Tauri window. To build the local macOS application and DMG, run `npm run build`. Build output is under `src-tauri/target/aarch64-apple-darwin/release/bundle/`. The worker includes its runtime. Downloading and merging use TypeScript libraries.
+The development command builds the arm64 worker and opens the Tauri window. To build the local macOS application and DMG, run `npm run build`. Build output is under `src-tauri/target/aarch64-apple-darwin/release/bundle/`. The app bundles the Rust worker and a TypeScript helper for playlist listing.
 
 ## Using the app
 
@@ -26,6 +26,7 @@ The default destination is `~/Downloads`. The sidebar gear and **⌘,** open fol
 ```sh
 npm test
 npm run prepare:release
+cargo test --locked --manifest-path native/Cargo.toml
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
@@ -35,14 +36,14 @@ Tests cover URL classification, source-quality selection, muxing real video/audi
 src-tauri/binaries/tubedrawer-worker-aarch64-apple-darwin --self-test tests/fixtures
 ```
 
-Run `npm run check:download -- "YOUTUBE_VIDEO_URL"` for a live check of the production worker source. Add `--compare` to run a separately installed yt-dlp on the same video and network. This development command checks the output files for audio and video packets, prints each result, and removes its temporary files. The app and its build do not use yt-dlp or Python.
+Run `npm run check:download -- "YOUTUBE_VIDEO_URL"` after building the app for a live check of the same Apple Silicon binary the queue launches. Add `--compare` to run a separately installed yt-dlp on the same video and network. This development command checks the output files for audio and video packets, prints each result, and removes its temporary files. The app and its build do not use yt-dlp or Python.
 
 To retain a live output or inspect individual events, create an empty working directory and run the worker with `download VIDEO_ID best DIRECTORY`. It reports stages as JSON lines and writes the validated result there. The desktop app handles staging cleanup and final filenames.
 
 ## Current scope
 
-This first build supports public, on-demand video, combined or separate tracks, playlists, and manual retry. MP4 or WebM is selected from the available tracks. The worker supports direct streams, SABR, and on-demand HLS playlists advertised by the web player. For HLS it selects a rendition within the chosen quality limit and muxes its packets with playlist audio or a separately advertised audio track. Manifest discovery still depends on what YouTube returns to the current session. Some sources or networks may deny media delivery. A live probe during development resolved titles and formats but received HTTP 403 from the media host. Successful media-file verification used local fixtures.
+The Rust worker reads the video’s public watch-page player response, selects a direct stream or an advertised HLS rendition, and downloads the media. For on-demand HLS it resolves audio groups, initialization segments, and byte ranges. Supported streams are packet-copied to MP4. Rust handles fragmented MP4, ordinary MP4 and WebM inputs. Rust also remuxes H.264/HEVC and AAC MPEG transport streams. A bundled TypeScript helper lists playlist entries. Each selected video goes through the Rust worker.
 
-When YouTube rejects verification, TubeDrawer ends the transfer on the first rejection and offers **Open on YouTube**. The original watch page opens in your default browser. Other failed downloads retain their Retry action.
+A successful reference run of yt-dlp on an Apple Silicon Mac downloaded video `9CizY2XBcno` as 859 HLS video fragments plus a separate audio stream. The native worker still needs a successful live download of that video. The watch-page request on the development network redirects to Google’s verification page before format discovery. The native extractor also needs support for sources that the web player exposes exclusively through SABR or player-script-dependent URLs. The short local media tests exercise transfer and MP4 assembly independently of YouTube.
 
 Interrupted jobs can be retried from the beginning. Byte-range resume, scheduled retry/backoff, incremental playlist presentation, and audio-only export are follow-up work in [PLAN.md](PLAN.md).

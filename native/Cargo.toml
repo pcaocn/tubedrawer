@@ -1,0 +1,22 @@
+[package]
+name = "tubedrawer-native"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+hls-transmux = "0.10"
+tokio = { version = "1", features = ["rt"] }
+oxideav-core = "0.1.43"
+oxideav-mp4 = "0.0.11"
+oxideav-mkv = "0.0.12"
+m3u8-rs = "6"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls", "gzip"] }
+serde_json = "1"
+url = "2"
+
+tempfile = "3"
+
+[dev-dependencies]
+tiny_http = "0.12"

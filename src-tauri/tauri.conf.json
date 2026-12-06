@@ -32,7 +32,8 @@
       "dmg"
     ],
     "externalBin": [
-      "binaries/tubedrawer-worker"
+      "binaries/tubedrawer-worker",
+      "binaries/tubedrawer-helper"
     ],
     "icon": [
       "icons/icon.png",
