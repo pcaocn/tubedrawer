@@ -23,7 +23,13 @@ npm ci
 npm run dev
 ```
 
-Use `npm run build` for an Apple Silicon app and DMG under `src-tauri/target/aarch64-apple-darwin/release/bundle/`. The app launches the user's yt-dlp executable. Homebrew manages its Python runtime and dependencies.
+Build and open the Apple Silicon app from the project root:
+
+```sh
+npm run build && open src-tauri/target/aarch64-apple-darwin/release/bundle/macos/TubeDrawer.app
+```
+
+DMG packaging is optional. To request a distribution image, run `npm run build -- --bundles dmg`. The app launches the user's yt-dlp executable. Homebrew manages its Python runtime and dependencies.
 
 ## Verify
 
