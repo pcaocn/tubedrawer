@@ -26,7 +26,7 @@ fn cancellation_releases_one_slot_and_retry_publishes_once() {
     fs::set_permissions(&fixture, fs::Permissions::from_mode(0o755)).unwrap();
     let mut queue = Queue::open(root.path(), dest.clone()).unwrap();
     let videos: Vec<_> = (0..3).map(|n| format!("testvideo0{n}")).collect();
-    queue.enqueue(videos.clone(), "best".into()).unwrap();
+    queue.enqueue(videos.clone()).unwrap();
     let first = queue.jobs[0].id.clone();
     let runtime = Runtime::new(queue, fixture, || {});
     runtime.pump();
@@ -73,7 +73,7 @@ fn log_is_visible_during_transfer_and_retained_after_failure() {
         &fixture,
         r#"#!/bin/sh
 echo '{"kind":"log","text":"[download] 10.0 MiB/s"}'
-while test ! -f "$5/../release"; do sleep 0.05; done
+while test ! -f "$4/../release"; do sleep 0.05; done
 echo '{"kind":"log","text":"ERROR: fragment returned HTTP 403"}'
 echo '{"kind":"error","message":"ERROR: fragment returned HTTP 403"}'
 exit 1
@@ -83,7 +83,7 @@ exit 1
     fs::set_permissions(&fixture, fs::Permissions::from_mode(0o755)).unwrap();
     let mut queue = Queue::open(root.path(), dest.clone()).unwrap();
     queue
-        .enqueue(vec!["9CizY2XBcno".into()], "best".into())
+        .enqueue(vec!["9CizY2XBcno".into()])
         .unwrap();
     let runtime = Runtime::new(queue, fixture, || {});
     runtime.pump();

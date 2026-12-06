@@ -38,7 +38,7 @@ enum Update {
         #[serde(default)]
         track: String,
         #[serde(default)]
-        finished: bool,
+        display: String,
         bytes: u64,
         total: u64,
     },
@@ -124,7 +124,7 @@ impl Runtime {
         job.bytes = 0;
         job.total = 0;
         job.track.clear();
-        job.track_done = false;
+        job.progress_text.clear();
         job.resolution = 0;
         job.error = None;
         job.error_code = None;
@@ -187,7 +187,7 @@ impl Runtime {
             let _ = dir.keep();
             let mut child = Command::new(&self.worker)
                 .process_group(0)
-                .args(["--worker", "download", &job.video, &job.quality])
+                .args(["--worker", "download", &job.video])
                 .arg(&work)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -228,9 +228,12 @@ impl Runtime {
                     j.total = total;
                     j.stage = "Downloading".into();
                 }
-                Update::Progress { bytes, total, track, finished } => {
+                Update::Progress { bytes, total, track, display } => {
+                    if !display.is_empty() {
+                        self.output.push(&job.video, &format!("[download] {display}"));
+                    }
                     j.track = track;
-                    j.track_done = finished;
+                    j.progress_text = display;
                     j.bytes = bytes;
                     j.total = total;
                     persist = false;

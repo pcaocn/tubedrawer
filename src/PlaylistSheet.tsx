@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Sheet } from "./Sheet";
-import { qualities, type Playlist, type Quality } from "./types";
+import { type Playlist } from "./types";
 export function PlaylistSheet({
   id,
   onClose,
@@ -9,11 +9,10 @@ export function PlaylistSheet({
 }: {
   id: string;
   onClose: () => void;
-  onDownload: (ids: string[], quality: Quality) => Promise<void>;
+  onDownload: (ids: string[]) => Promise<void>;
 }) {
   const [data, setData] = useState<Playlist>(),
-    [selected, setSelected] = useState<Set<number>>(new Set()),
-    [quality, setQuality] = useState<Quality>("best");
+    [selected, setSelected] = useState<Set<number>>(new Set());
   const [error, setError] = useState(""),
     [attempt, setAttempt] = useState(0),
     [busy, setBusy] = useState(false);
@@ -41,7 +40,6 @@ export function PlaylistSheet({
     try {
       await onDownload(
         data!.entries.filter((_, i) => selected.has(i)).map((e) => e.id),
-        quality,
       );
       onClose();
     } catch (e) {
@@ -96,17 +94,6 @@ export function PlaylistSheet({
             ))}
           </div>
           <div className="sheet-foot">
-            <select
-              aria-label="Playlist quality"
-              value={quality}
-              onChange={(e) => setQuality(e.target.value as Quality)}
-            >
-              {Object.entries(qualities).map(([v, t]) => (
-                <option key={v} value={v}>
-                  {t}
-                </option>
-              ))}
-            </select>
             <button
               className="primary"
               disabled={!selected.size || busy}

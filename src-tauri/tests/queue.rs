@@ -10,8 +10,8 @@ fn queue_settings_and_destination_snapshots_survive_relaunch() {
     assert_eq!(q.settings.limit, 2);
     assert_eq!(q.settings.appearance, "system");
     let ids = (0..5).map(|n| format!("AAAAAAAAAA{n}")).collect::<Vec<_>>();
-    q.enqueue(ids.clone(), "best".into()).unwrap();
-    q.enqueue(ids.clone(), "best".into()).unwrap();
+    q.enqueue(ids.clone()).unwrap();
+    q.enqueue(ids.clone()).unwrap();
     assert_eq!(q.jobs.len(), 5);
     for n in 0..2 {
         let i = q.next().unwrap();
@@ -49,7 +49,7 @@ fn publish_preserves_existing_files_and_recovers_after_link_creation() {
     let dest = root.path().join("Downloads");
     fs::create_dir(&dest).unwrap();
     let mut q = Queue::open(root.path(), dest.clone()).unwrap();
-    q.enqueue(vec!["abcdefghijk".into()], "best".into())
+    q.enqueue(vec!["abcdefghijk".into()])
         .unwrap();
     let work = dest.join(".tubedrawer-test");
     fs::create_dir(&work).unwrap();
@@ -88,7 +88,7 @@ fn removing_a_failed_job_persists_and_leaves_other_jobs_and_files_intact() {
     let existing = folder.join("original.mp4");
     fs::write(&existing, "existing file").unwrap();
     let mut q = Queue::open(root.path(), folder.clone()).unwrap();
-    q.enqueue(vec!["abcdefghijk".into(), "ABCDEFGHIJK".into()], "best".into())
+    q.enqueue(vec!["abcdefghijk".into(), "ABCDEFGHIJK".into()])
         .unwrap();
     let failed = q.jobs[0].id.clone();
     let queued = q.jobs[1].id.clone();
@@ -104,4 +104,20 @@ fn removing_a_failed_job_persists_and_leaves_other_jobs_and_files_intact() {
     assert_eq!(q.jobs.len(), 1);
     assert_eq!(q.jobs[0].id, queued);
     assert_eq!(fs::read_to_string(existing).unwrap(), "existing file");
+}
+
+#[test]
+fn a_saved_job_with_an_old_resolution_cap_uses_the_current_queue_policy() {
+    let root = tempdir().unwrap();
+    let dest = root.path().join("Downloads");
+    let mut q = Queue::open(root.path(), dest.clone()).unwrap();
+    let video = "abcdefghijk".to_string();
+    q.enqueue(vec![video.clone()]).unwrap();
+    q.db.execute("UPDATE jobs SET data=json_set(data,'$.quality','720')", []).unwrap();
+    drop(q);
+    let mut reopened = Queue::open(root.path(), dest).unwrap();
+    reopened.enqueue(vec![video]).unwrap();
+    assert_eq!(reopened.jobs.len(), 1);
+    assert_eq!(reopened.next(), Some(0));
+    assert!(serde_json::to_value(&reopened.jobs[0]).unwrap().get("quality").is_none());
 }

@@ -4,7 +4,7 @@
 import { access, writeFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-const [, , , command, id, , directory] = process.argv;
+const [, , , command, id, directory] = process.argv;
 if (command !== "download") process.exit(2);
 console.log(
   JSON.stringify({

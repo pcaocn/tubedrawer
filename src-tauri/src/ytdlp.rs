@@ -1,5 +1,5 @@
 use crate::{
-    queue::{Result, message, valid_quality, valid_video},
+    queue::{Result, message, valid_video},
     tools,
 };
 use serde_json::{Value, json};
@@ -82,18 +82,9 @@ fn playlist(id: &str) -> Result<()> {
     );
     Ok(())
 }
-fn selector(quality: &str) -> String {
-    if quality == "best" {
-        return "bv*+ba/b".into();
-    }
-    // Landscape and portrait sources use the shorter dimension for the quality label.
-    format!(
-        "bv*[height<={quality}]+ba/bv*[width<={quality}]+ba/b[height<={quality}]/b[width<={quality}]"
-    )
-}
-fn configure(cmd: &mut Command, quality: &str, dir: &Path) {
+fn configure(cmd: &mut Command, dir: &Path) {
     let metadata = r#"before_dl:TD {"event":"metadata","title":%(title)j,"author":%(channel,uploader)j,"width":%(width)j,"height":%(height)j,"duration":%(duration)j}"#;
-    let progress = r#"download:TD {"event":"progress","video":%(info.vcodec)j,"audio":%(info.acodec)j,"status":%(progress.status)j,"total":%(progress.total_bytes)j,"estimate":%(progress.total_bytes_estimate)j,"bytes":%(progress.downloaded_bytes)j,"display":%(progress._default_template)j}"#;
+    let progress = r#"download:TD {"event":"progress","video":%(info.vcodec)j,"audio":%(info.acodec)j,"total":%(progress.total_bytes)j,"bytes":%(progress.downloaded_bytes)j,"display":%(progress._default_template)j}"#;
     cmd.current_dir(dir)
         .args([
             "--no-simulate",
@@ -111,7 +102,7 @@ fn configure(cmd: &mut Command, quality: &str, dir: &Path) {
             "--remux-video",
             "mp4",
         ])
-        .args(["-o", "result.%(ext)s", "-f", &selector(quality)])
+        .args(["-o", "result.%(ext)s", "-f", "bv*+ba/b", "-S", "res"])
         .args(["--print", metadata, "--progress-template", progress])
         .args(["--print", r#"post_process:TD {"event":"merge"}"#])
         .args([
@@ -205,13 +196,10 @@ fn read_output(cmd: &mut Command, mut stdout: impl FnMut(&str) -> Result<()>) ->
     Ok(())
 }
 
-// yt-dlp reports transfer bytes separately for each selected format. Its live HLS
-// estimate can change as fragments arrive. Keep numerator and denominator on the same track.
+// Forward the same formatted status to the queue row and the terminal, even
+// when a fragmented transfer has no byte count or trustworthy total.
 fn track_progress(event: &Value) -> Option<Value> {
-    let bytes = event["bytes"].as_u64()?;
-    let total = ["total", "estimate"].into_iter()
-        .filter_map(|field| event[field].as_u64())
-        .find(|size| *size > 0).unwrap_or(0);
+    let display = event["display"].as_str()?;
     let track = if event["video"] == "none" {
         "Audio"
     } else if event["audio"] == "none" {
@@ -219,7 +207,11 @@ fn track_progress(event: &Value) -> Option<Value> {
     } else {
         "Media"
     };
-    Some(json!({"kind":"progress","bytes":bytes,"total":total,"track":track,"finished":event["status"] == "finished"}))
+    Some(json!({
+        "kind": "progress", "track": track, "display": display,
+        "bytes": event["bytes"].as_u64().unwrap_or(0),
+        "total": event["total"].as_u64().unwrap_or(0)
+    }))
 }
 
 fn capture(cmd: &mut Command, dir: &Path) -> Result<()> {
@@ -243,9 +235,6 @@ fn capture(cmd: &mut Command, dir: &Path) -> Result<()> {
                 );
             }
             Some("progress") => {
-                if let Some(display) = e["display"].as_str() {
-                    log(&format!("[download] {display}"));
-                }
                 if let Some(update) = track_progress(&e) {
                     emit(update);
                 }
@@ -270,8 +259,8 @@ fn capture(cmd: &mut Command, dir: &Path) -> Result<()> {
 pub fn run(args: &[String]) -> Result<()> {
     match args {
         [cmd, id] if cmd == "playlist" => playlist(id),
-        [cmd, id, quality, dir]
-            if cmd == "download" && valid_video(id) && valid_quality(quality) =>
+        // Accept the old worker argument layout when launched by older scripts.
+        [cmd, id, dir] | [cmd, id, _, dir] if cmd == "download" && valid_video(id) =>
         {
             let missing = tools::status().missing;
             if !missing.is_empty() {
@@ -282,7 +271,7 @@ pub fn run(args: &[String]) -> Result<()> {
             }
             let dir = Path::new(dir).canonicalize().map_err(message)?;
             let mut cmd = base()?;
-            configure(&mut cmd, quality, &dir);
+            configure(&mut cmd, &dir);
             cmd.arg("--")
                 .arg(format!("https://www.youtube.com/watch?v={id}"));
             capture(&mut cmd, &dir)
@@ -296,15 +285,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fragment_estimates_and_audio_bytes_belong_to_the_current_track() {
-        let video = track_progress(&json!({"bytes":100, "estimate":1000, "audio":"none", "status":"downloading"})).unwrap();
-        assert_eq!(video, json!({"kind":"progress","bytes":100,"total":1000,"track":"Video","finished":false}));
-        let audio = track_progress(&json!({"bytes":10, "total":200, "estimate":120, "video":"none"})).unwrap();
-        assert_eq!(audio["total"], 200);
-        assert_eq!(audio["bytes"], 10);
+    fn progress_forwards_the_printed_status_even_without_byte_counts() {
+        let display = " 10.3% of ~1.06GiB at 2.22MiB/s ETA 03:27 (frag 89/859)";
+        let video = track_progress(&json!({"bytes":100, "total":100, "audio":"none", "display":display})).unwrap();
+        assert_eq!(video["display"], display);
+        assert_eq!(video["track"], "Video");
+        let audio = track_progress(&json!({"video":"none","display":"Unknown % at Unknown B/s"})).unwrap();
         assert_eq!(audio["track"], "Audio");
-        assert_eq!(track_progress(&json!({"bytes":30})).unwrap()["total"], 0);
-        assert_eq!(track_progress(&json!({"bytes":30,"status":"finished"})).unwrap()["finished"], true);
+        assert_eq!(audio["display"], "Unknown % at Unknown B/s");
     }
 
     #[test]
@@ -327,7 +315,10 @@ mod tests {
         let info_path = dir.path().join("source.info.json");
         std::fs::write(&info_path, serde_json::to_vec(&info).unwrap()).unwrap();
         let mut cmd = base().unwrap();
-        configure(&mut cmd, "1080", dir.path());
+        configure(&mut cmd, dir.path());
+        let args: Vec<_> = cmd.get_args().filter_map(|arg| arg.to_str()).collect();
+        assert!(args.windows(2).any(|pair| pair == ["-f", "bv*+ba/b"]));
+        assert!(args.windows(2).any(|pair| pair == ["-S", "res"]));
         cmd.arg("--enable-file-urls")
             .arg("--load-info-json")
             .arg(info_path);

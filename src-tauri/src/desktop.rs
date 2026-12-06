@@ -29,8 +29,8 @@ fn terminal_output(runtime: State<Runtime>, after: u64) -> Vec<tubedrawer::outpu
     runtime.output.since(after)
 }
 #[tauri::command]
-fn enqueue(runtime: State<Runtime>, videos: Vec<String>, quality: String) -> Result<()> {
-    runtime.queue.lock().unwrap().enqueue(videos, quality)?;
+fn enqueue(runtime: State<Runtime>, videos: Vec<String>) -> Result<()> {
+    runtime.queue.lock().unwrap().enqueue(videos)?;
     runtime.pump();
     Ok(())
 }

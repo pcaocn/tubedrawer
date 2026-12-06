@@ -8,7 +8,7 @@ Download **TubeDrawer-arm64** from a successful [Apple Silicon build](https://gi
 
 TubeDrawer looks for executable tools in the Apple Silicon Homebrew location and on its process PATH. If a tool is missing, the app displays the exact Homebrew command. **Install with Homebrew** runs it after you click. If Homebrew itself is missing, **Get Homebrew** opens the official installation site. Return to the app and click **Check again** after installing. To update the downloader independently, run `brew upgrade yt-dlp`.
 
-Paste or drop a YouTube link. A playlist opens a checklist. All available videos start selected, and one quality choice applies to the whole batch. A single video enters the queue immediately. New downloads default to the highest available quality and save to `~/Downloads`. Settings controls the destination and the number of simultaneous jobs, initially two. Appearance follows the system until you choose Light or Dark.
+Paste or drop a YouTube link. A playlist opens a checklist. All available videos start selected. A single video enters the queue immediately. Each download uses the highest available quality and save to `~/Downloads`. Settings controls the destination and the number of simultaneous jobs, initially two. Appearance follows the system until you choose Light or Dark.
 
 The app downloads on-demand video and audio and requests MP4 stream copying. The source codecs determine playback compatibility. A job completes after FFprobe confirms audio, video and duration and the app publishes the file. Each row shows the selected resolution and the current track’s transfer progress. Finished downloads move to Completed. Removing a history entry keeps the saved file. Failed jobs show the downloader error and offer Retry and Remove. Click Terminal at the bottom of the window to expand it and see live yt-dlp progress, warnings, and errors tagged by video or playlist ID. Copy output copies the latest 500 lines from this app session.
 
@@ -44,7 +44,7 @@ The last test requires yt-dlp and FFmpeg. It downloads two local fixture tracks 
 
 ```sh
 out=$(mktemp -d "$HOME/Downloads/TubeDrawer-test.XXXXXX")
-cargo run --quiet --locked --manifest-path src-tauri/Cargo.toml -- --worker download 9CizY2XBcno best "$out"
+cargo run --quiet --locked --manifest-path src-tauri/Cargo.toml -- --worker download 9CizY2XBcno "$out"
 ```
 
 The worker emits JSON events and writes `result.mp4` after a successful transfer. The desktop queue handles staging cleanup and assigns the final title-based filename.

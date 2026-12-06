@@ -1,4 +1,3 @@
-export type Quality = "best" | "1080" | "720";
 export type Appearance = "system" | "light" | "dark";
 export interface Settings {
   folder: string;
@@ -10,7 +9,6 @@ export interface Job {
   video: string;
   title: string;
   author: string;
-  quality: Quality;
   stage: string;
   error: string | null;
   error_code: string | null;
@@ -20,7 +18,7 @@ export interface Job {
   bytes: number;
   total: number;
   track: string;
-  track_done: boolean;
+  progress_text: string;
   created: number;
   finished: number | null;
 }
@@ -37,11 +35,6 @@ export interface Playlist {
     available: boolean;
   }[];
 }
-export const qualities: Record<Quality, string> = {
-  best: "Highest available",
-  "1080": "Up to 1080p",
-  "720": "Up to 720p",
-};
 export function jobError(job: Pick<Job, "stage" | "error" | "error_code">) {
   if (job.error) return job.error;
   if (job.stage === "Failed" && job.error_code === "verification_rejected")

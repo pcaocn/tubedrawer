@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -127,7 +127,7 @@ function App() {
         invalid.length ? "Unrecognized link: " + invalid.join(", ") : "",
       );
       if (playlists.length) setLists((l) => [...l, ...playlists]);
-      if (videos.length) await invoke("enqueue", { videos, quality: "best" });
+      if (videos.length) await invoke("enqueue", { videos });
     },
     [refreshTools],
   );
@@ -415,9 +415,7 @@ function App() {
           key={lists[0]}
           id={lists[0]}
           onClose={() => setLists((p) => p.slice(1))}
-          onDownload={(videos, quality) =>
-            invoke("enqueue", { videos, quality })
-          }
+          onDownload={(videos) => invoke("enqueue", { videos })}
         />
       )}
     </div>
@@ -434,24 +432,9 @@ function Row({
   const complete = j.stage === "Completed",
     stopped = ["Failed", "Interrupted", "Canceled"].includes(j.stage),
     down = j.stage === "Downloading";
-  const sample = useRef({ bytes: j.bytes, time: Date.now(), track: j.track });
-  const [speed, setSpeed] = useState(0);
-  useEffect(() => {
-    const s = sample.current,
-      now = Date.now(),
-      elapsed = now - s.time;
-    if (!down || j.track !== s.track || j.bytes < s.bytes) {
-      sample.current = { bytes: j.bytes, time: now, track: j.track };
-      setSpeed(0);
-    } else if (elapsed > 600) {
-      const rate = ((j.bytes - s.bytes) * 1000) / elapsed;
-      sample.current = { bytes: j.bytes, time: now, track: j.track };
-      setSpeed(rate);
-    }
-  }, [j.bytes, j.track, down]);
-  const percent = j.total > j.bytes
-    ? Math.floor((100 * j.bytes) / j.total)
-    : null;
+  // Use the percentage printed by yt-dlp. Some progress lines only report bytes.
+  const match = j.progress_text?.match(/^\s*(\d+(?:\.\d+)?)%/);
+  const percent = match ? Number(match[1]) : undefined;
   const error = jobError(j);
   const label = complete ? "Reveal in Finder" : stopped ? "Retry" : "Cancel";
   return (
@@ -483,21 +466,12 @@ function Row({
             .filter(Boolean)
             .join(" · ")}
         </small>
-        {down && !j.track_done && <progress max="100" value={percent ?? undefined} />}
+        {down && <progress aria-label="Track download progress" max="100" value={percent} />}
         {!complete && (
           <span className={error ? "status failed" : "status"}>
             {error ||
               (down
-                ? [
-                    j.track,
-                    j.track_done ? "Downloaded" : percent === null ? byteSize(j.bytes) : percent + "%",
-                    !j.track_done && speed > 0 ? byteSize(speed) + "/s" : "",
-                    !j.track_done && speed > 0 && j.total > j.bytes
-                      ? Math.ceil((j.total - j.bytes) / speed) + "s left"
-                      : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")
+                ? [j.track, j.progress_text?.trim() || "Downloading…"].filter(Boolean).join(" · ")
                 : j.stage)}
           </span>
         )}

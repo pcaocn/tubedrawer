@@ -27,7 +27,6 @@ pub struct Job {
     pub video: String,
     pub title: String,
     pub author: String,
-    pub quality: String,
     pub folder: PathBuf,
     pub stage: String,
     pub error: Option<String>,
@@ -41,7 +40,7 @@ pub struct Job {
     #[serde(default)]
     pub track: String,
     #[serde(default)]
-    pub track_done: bool,
+    pub progress_text: String,
     pub created: i64,
     pub finished: Option<i64>,
     pub work: Option<PathBuf>,
@@ -74,10 +73,6 @@ pub fn valid_video(s: &str) -> bool {
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
 }
-pub fn valid_quality(s: &str) -> bool {
-    matches!(s, "best" | "1080" | "720")
-}
-
 impl Queue {
     pub fn open(dir: &Path, downloads: PathBuf) -> Result<Self> {
         fs::create_dir_all(dir).map_err(message)?;
@@ -190,16 +185,15 @@ impl Queue {
         self.settings = s;
         Ok(())
     }
-    pub fn enqueue(&mut self, videos: Vec<String>, quality: String) -> Result<()> {
-        if !valid_quality(&quality) || videos.iter().any(|s| !valid_video(s)) {
-            return Err("Invalid video or quality".into());
+    pub fn enqueue(&mut self, videos: Vec<String>) -> Result<()> {
+        if videos.iter().any(|s| !valid_video(s)) {
+            return Err("Invalid video ID".into());
         }
         let mut added = Vec::<Job>::new();
         let tx = self.db.transaction().map_err(message)?;
         for video in videos {
             if self.jobs.iter().chain(added.iter()).any(|j| {
                 j.video == video
-                    && j.quality == quality
                     && j.folder == self.settings.folder
                     && (j.busy() || j.stage == "Queued")
             }) {
@@ -210,7 +204,6 @@ impl Queue {
                 title: video.clone(),
                 video,
                 author: String::new(),
-                quality: quality.clone(),
                 folder: self.settings.folder.clone(),
                 stage: "Queued".into(),
                 error: None,
@@ -221,7 +214,7 @@ impl Queue {
                 bytes: 0,
                 total: 0,
                 track: String::new(),
-                track_done: false,
+                progress_text: String::new(),
                 created: now(),
                 finished: None,
                 work: None,
