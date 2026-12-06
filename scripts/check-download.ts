@@ -85,8 +85,6 @@ try {
           "before_dl:selection %(format_id)s %(protocol)s",
           "--print",
           "after_move:saved %(ext)s %(duration)s",
-          "--js-runtimes",
-          "node",
           ...(process.env.SSL_CERT_FILE
             ? ["--compat-options", "no-certifi"]
             : []),

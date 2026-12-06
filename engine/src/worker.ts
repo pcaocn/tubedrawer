@@ -58,17 +58,13 @@ async function main() {
   )
     throw new Error("Invalid download request.");
   const media = await inspect(id, quality);
-  const { plan } = media;
-  const total =
-    plan.video.content_length && (!plan.audio || plan.audio.content_length)
-      ? plan.video.content_length + (plan.audio?.content_length ?? 0)
-      : 0;
+  const { resolution, extension, total } = media;
   emit({
     kind: "metadata",
     title: media.title,
     author: media.author,
-    resolution: plan.resolution,
-    extension: plan.extension,
+    resolution,
+    extension,
     total,
   });
   let bytes = 0,
@@ -80,25 +76,34 @@ async function main() {
       last = Date.now();
     }
   };
-  const streams = await media.open();
-  const video = join(dir, "video.part"),
-    audio = join(dir, "audio.part"),
-    target = join(dir, "result." + plan.extension);
-  try {
-    const writes = [save(streams.video, video, progress)];
-    if (streams.audio) writes.push(save(streams.audio, audio, progress));
-    await Promise.all(writes);
-  } finally {
-    await streams.stop();
+  const target = join(dir, "result." + extension);
+  if ("hls" in media) {
+    try {
+      await media.hls.write(target, progress);
+    } finally {
+      media.hls.dispose();
+    }
+    emit({ kind: "progress", bytes, total });
+  } else {
+    const streams = await media.open();
+    const video = join(dir, "video.part"),
+      audio = join(dir, "audio.part");
+    try {
+      const writes = [save(streams.video, video, progress)];
+      if (streams.audio) writes.push(save(streams.audio, audio, progress));
+      await Promise.all(writes);
+    } finally {
+      await streams.stop();
+    }
+    emit({ kind: "progress", bytes, total });
+    if (media.plan.audio) {
+      emit({ kind: "stage", stage: "Merging" });
+      await mergeTracks(video, audio, target);
+    } else await rename(video, target);
   }
-  emit({ kind: "progress", bytes, total });
-  if (plan.audio) {
-    emit({ kind: "stage", stage: "Merging" });
-    await mergeTracks(video, audio, target);
-  } else await rename(video, target);
   emit({ kind: "stage", stage: "Validating" });
   await validateMedia(target, media.duration);
-  emit({ kind: "ready", extension: plan.extension });
+  emit({ kind: "ready", extension });
 }
 main().catch((err) => {
   const message = String(err?.message ?? err)

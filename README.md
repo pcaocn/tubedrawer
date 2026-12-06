@@ -41,7 +41,7 @@ To retain a live output or inspect individual events, create an empty working di
 
 ## Current scope
 
-This first build supports public, on-demand video, combined or separate tracks, playlists, and manual retry. MP4 or WebM is selected from the available tracks. The worker supports direct streams and YouTube's SABR transport. Some sources or networks may deny media delivery. A live probe during development resolved titles and formats but received HTTP 403 from the media host. Successful media-file verification used local fixtures.
+This first build supports public, on-demand video, combined or separate tracks, playlists, and manual retry. MP4 or WebM is selected from the available tracks. The worker supports direct streams, SABR, and on-demand HLS playlists advertised by the web player. For HLS it selects a rendition within the chosen quality limit and muxes its packets with playlist audio or a separately advertised audio track. Manifest discovery still depends on what YouTube returns to the current session. Some sources or networks may deny media delivery. A live probe during development resolved titles and formats but received HTTP 403 from the media host. Successful media-file verification used local fixtures.
 
 When YouTube rejects verification, TubeDrawer ends the transfer on the first rejection and offers **Open on YouTube**. The original watch page opens in your default browser. Other failed downloads retain their Retry action.
 

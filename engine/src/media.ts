@@ -1,5 +1,7 @@
 import {
   ALL_FORMATS,
+  type InputVideoTrack,
+  type InputAudioTrack,
   Input,
   FilePathSource,
   FilePathTarget,
@@ -20,6 +22,24 @@ export async function mergeTracks(
 ) {
   const vi = openMedia(videoPath),
     ai = openMedia(audioPath);
+  try {
+    const video = await vi.getPrimaryVideoTrack(),
+      audio = await ai.getPrimaryAudioTrack();
+    if (!video || !audio)
+      throw new Error("One of the downloaded tracks is missing.");
+    await muxTracks(video, audio, target);
+  } finally {
+    vi.dispose();
+    ai.dispose();
+  }
+}
+
+export async function muxTracks(
+  video: InputVideoTrack,
+  audio: InputAudioTrack,
+  target: string,
+  progress?: (bytes: number) => void,
+) {
   const output = new Output({
     format: target.endsWith(".webm")
       ? new WebMOutputFormat()
@@ -27,10 +47,6 @@ export async function mergeTracks(
     target: new FilePathTarget(target),
   });
   try {
-    const video = await vi.getPrimaryVideoTrack(),
-      audio = await ai.getPrimaryAudioTrack();
-    if (!video || !audio)
-      throw new Error("One of the downloaded tracks is missing.");
     const vc = await video.getCodec(),
       ac = await audio.getCodec();
     if (!vc || !ac) throw new Error("The downloaded codec is unsupported.");
@@ -47,6 +63,7 @@ export async function mergeTracks(
           packet,
           first && decoderConfig ? { decoderConfig } : undefined,
         );
+        progress?.(packet.data.byteLength);
         first = false;
       }
       vs.close();
@@ -59,6 +76,7 @@ export async function mergeTracks(
           packet,
           first && decoderConfig ? { decoderConfig } : undefined,
         );
+        progress?.(packet.data.byteLength);
         first = false;
       }
       as.close();
@@ -68,9 +86,6 @@ export async function mergeTracks(
   } catch (error) {
     await output.cancel().catch(() => {});
     throw error;
-  } finally {
-    vi.dispose();
-    ai.dispose();
   }
 }
 

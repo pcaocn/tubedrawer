@@ -4,7 +4,8 @@ import variant from "@jitl/quickjs-singlefile-cjs-release-sync";
 import { SabrStream } from "googlevideo/sabr-stream";
 import { buildSabrFormat, Logger } from "googlevideo/utils";
 import { startSabrDownload, webStreamSession } from "./sabr.ts";
-import { chooseTracks, type Quality } from "./formats.ts";
+import { selectHls, youtubeSource } from "./hls.ts";
+import { findTracks, type Quality } from "./formats.ts";
 
 Log.setLevel(Log.Level.NONE);
 Logger.getInstance().setLogLevels();
@@ -94,10 +95,54 @@ export async function inspect(id: string, quality: Quality) {
     throw new Error("Live broadcasts cannot be saved yet.");
   const data = info.streaming_data;
   if (!data) throw new Error("YouTube returned no media tracks.");
-  const plan = chooseTracks(
-    [...data.formats, ...data.adaptive_formats],
-    quality,
-  );
+  const common = {
+    title: info.basic_info.title || id,
+    author: info.basic_info.author ?? "",
+    duration: info.basic_info.duration,
+  };
+  const plan = findTracks([...data.formats, ...data.adaptive_formats], quality);
+  if (data.hls_manifest_url) {
+    const audio = data.adaptive_formats
+      .filter(
+        (f) =>
+          f.has_audio &&
+          !f.has_video &&
+          !f.is_type_otf &&
+          !f.drm_families?.length &&
+          !f.drm_track_type &&
+          (f.url || f.signature_cipher || f.cipher),
+      )
+      .sort(
+        (a, b) =>
+          Number(!!b.is_original) - Number(!!a.is_original) ||
+          b.bitrate - a.bitrate,
+      )[0];
+    const hls = await selectHls(
+      youtubeSource(data.hls_manifest_url),
+      quality,
+      plan?.resolution ?? 0,
+      audio
+        ? async () => {
+            const url = new URL(await audio.decipher(yt.session.player));
+            if (!url.searchParams.has("cpn"))
+              url.searchParams.set("cpn", info.cpn);
+            return youtubeSource(url.href);
+          }
+        : undefined,
+    );
+    if (hls)
+      return {
+        ...common,
+        hls,
+        resolution: hls.resolution,
+        extension: "mp4",
+        total: 0,
+      };
+  }
+  if (!plan)
+    throw new Error(
+      "No downloadable video and audio pair matches this quality.",
+    );
   const { video, audio } = plan;
   const open = async () => {
     if (
@@ -148,11 +193,16 @@ export async function inspect(id: string, quality: Quality) {
       stop: async () => {},
     };
   };
+  const total =
+    video.content_length && (!audio || audio.content_length)
+      ? video.content_length + (audio?.content_length ?? 0)
+      : 0;
   return {
+    ...common,
     plan,
-    title: info.basic_info.title || id,
-    author: info.basic_info.author ?? "",
-    duration: info.basic_info.duration,
+    resolution: plan.resolution,
+    extension: plan.extension,
+    total,
     open,
   };
 }

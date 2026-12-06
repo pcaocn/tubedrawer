@@ -13,7 +13,7 @@ export interface Track {
   drm_track_type?: string;
 }
 export type Quality = "best" | "1080" | "720";
-export function chooseTracks<T extends Track>(formats: T[], quality: Quality) {
+export function findTracks<T extends Track>(formats: T[], quality: Quality) {
   const ceiling = quality === "best" ? Infinity : Number(quality);
   const tracks = formats.filter(
     (f) => !f.is_type_otf && !f.drm_families?.length && !f.drm_track_type,
@@ -53,5 +53,13 @@ export function chooseTracks<T extends Track>(formats: T[], quality: Quality) {
       )[0];
     if (audio) return { video, audio, extension, resolution: size(video) };
   }
-  throw new Error("No downloadable video and audio pair matches this quality.");
+  return undefined;
+}
+export function chooseTracks<T extends Track>(formats: T[], quality: Quality) {
+  const pair = findTracks(formats, quality);
+  if (!pair)
+    throw new Error(
+      "No downloadable video and audio pair matches this quality.",
+    );
+  return pair;
 }
