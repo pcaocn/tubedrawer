@@ -9,6 +9,7 @@ fn queue_settings_and_destination_snapshots_survive_relaunch() {
     let mut q = Queue::open(root.path(), folder.clone()).unwrap();
     assert_eq!(q.settings.limit, 2);
     assert_eq!(q.settings.appearance, "system");
+    assert!(!q.settings.terminal_enabled);
     let ids = (0..5).map(|n| format!("AAAAAAAAAA{n}")).collect::<Vec<_>>();
     q.enqueue(ids.clone()).unwrap();
     q.enqueue(ids.clone()).unwrap();
@@ -25,6 +26,7 @@ fn queue_settings_and_destination_snapshots_survive_relaunch() {
         folder: root.path().join("Other"),
         limit: 3,
         appearance: "dark".into(),
+        terminal_enabled: true,
     })
     .unwrap();
     assert_eq!(q.next(), Some(2));
@@ -32,6 +34,7 @@ fn queue_settings_and_destination_snapshots_survive_relaunch() {
         folder: root.path().join("Other"),
         limit: 1,
         appearance: "dark".into(),
+        terminal_enabled: true,
     })
     .unwrap();
     assert!(q.next().is_none());
@@ -39,10 +42,25 @@ fn queue_settings_and_destination_snapshots_survive_relaunch() {
     let q = Queue::open(root.path(), folder.clone()).unwrap();
     assert_eq!(q.settings.limit, 1);
     assert_eq!(q.settings.appearance, "dark");
+    assert!(q.settings.terminal_enabled);
     assert_eq!(q.jobs[0].folder, folder);
     assert_eq!(q.jobs[0].stage, "Interrupted");
     assert_eq!(q.jobs[2].stage, "Queued");
 }
+#[test]
+fn existing_preferences_open_with_terminal_disabled() {
+    let root = tempdir().unwrap();
+    let downloads = root.path().join("Downloads");
+    let queue = Queue::open(root.path(), downloads.clone()).unwrap();
+    let old = serde_json::json!({"folder": downloads, "limit": 3, "appearance": "dark"});
+    queue.db.execute("INSERT INTO prefs VALUES(1, ?1)", [old.to_string()]).unwrap();
+    drop(queue);
+    let queue = Queue::open(root.path(), downloads).unwrap();
+    assert!(!queue.settings.terminal_enabled);
+    assert_eq!(queue.settings.limit, 3);
+    assert_eq!(queue.settings.appearance, "dark");
+}
+
 #[test]
 fn publish_preserves_existing_files_and_recovers_after_link_creation() {
     let root = tempdir().unwrap();

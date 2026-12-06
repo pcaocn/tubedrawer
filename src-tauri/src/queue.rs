@@ -19,6 +19,8 @@ pub struct Settings {
     pub folder: PathBuf,
     pub limit: usize,
     pub appearance: String,
+    #[serde(default)]
+    pub terminal_enabled: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -110,6 +112,7 @@ impl Queue {
                 folder: downloads,
                 limit: 2,
                 appearance: "system".into(),
+                terminal_enabled: false,
             },
         };
         let staging = dir.join("Transfers");

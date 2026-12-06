@@ -23,7 +23,7 @@ TubeDrawer uses the Homebrew yt-dlp CLI for both playlists and video downloads. 
 
 **Design target.** Use this mockup as the visual reference for implementation reviews. Its working title becomes **TubeDrawer**, and its example folder becomes **Downloads**. Preserve the compact two-pane layout, system typography, slim progress bars, understated row dividers, and blue primary action. The video thumbnails supply most of the color. Put infrequent controls in Settings, a sheet, or the row menu so pasting a link remains a single obvious action.
 
-- **Main window.** Follow the approved mockup with a tinted sidebar, Downloads and Completed views, Settings and a prominent Paste Link button. Downloads contains pending, active, and unsuccessful jobs. Completed is searchable across all history. A footer opens the current destination.
+- **Main window.** Follow the approved mockup with a tinted sidebar, Downloads and Completed views, Settings and a prominent Paste Link button. Downloads contains pending, active, and unsuccessful jobs. Completed lists finished downloads. A footer opens the current destination.
 - **Input.** Cmd-V, Paste Link, and dropping a URL use the same intake handler. Accept newline-separated links, regular watch links, Shorts, and youtu.be links. Preserve paste order. Classify the URL before extracting a video ID. For single videos, normalize IDs so alternate URLs for an already-active video with the same settings focus its row. Show invalid entries individually while valid neighbors continue. Leave normal paste behavior intact in text fields.
 - **Detect the link automatically.** A video link starts a single-video job. A playlist URL, or a watch/short link containing a playlist ID, opens the playlist sheet automatically. For a mixed watch/playlist link, mark the current video in the list so it is easy to find.
 - **Expand and select.** Fetch every page of the playlist in source order. Show each entry with a checkbox, title, and duration when available. Initially check every downloadable entry and show known unavailable entries disabled with a reason. Provide **Select all**, **Deselect all**, and **Download N videos**. Preserve checkbox edits as later pages arrive. Deselect all also applies to entries that arrive later. Enable Download once enumeration is complete and at least one entry is checked. If loading stops early, offer to retry the missing page. Closing the sheet queues nothing.
@@ -34,11 +34,12 @@ TubeDrawer uses the Homebrew yt-dlp CLI for both playlists and video downloads. 
 
 ### Settings
 
-The sidebar gear, **TubeDrawer → Settings…**, and **⌘,** open the same compact preferences window. Put two controls in the first release.
+The sidebar gear, **TubeDrawer → Settings…**, and **⌘,** open the same compact preferences window.
 
 | Preference | Default | Behavior |
 | --- | --- | --- |
 | Download folder | `~/Downloads` | Show the current path and a **Choose Folder…** button. A confirmed change applies to newly queued jobs. Canceling the picker preserves the previous folder. |
+| Enable Terminal | Off | Show the collapsible yt-dlp output panel. |
 | Simultaneous downloads | 2 | A segmented control offers **1**, **2**, or **3**. Apply the new limit to the scheduler immediately. When lowering it, allow active jobs to finish. |
 
 Save each change immediately and restore it on relaunch. Appearance stays one click away in the toolbar, including the option to follow the system.

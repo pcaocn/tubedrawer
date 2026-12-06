@@ -3,6 +3,7 @@ export interface Settings {
   folder: string;
   limit: number;
   appearance: Appearance;
+  terminal_enabled: boolean;
 }
 export interface Job {
   id: string;

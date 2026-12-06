@@ -28,8 +28,7 @@ function App() {
   const [snap, setSnap] = useState<Snapshot>(),
     [view, setView] = useState<"Downloads" | "Completed">("Downloads");
   const [prefs, setPrefs] = useState(false),
-    [themeMenu, setThemeMenu] = useState(false),
-    [query, setQuery] = useState("");
+    [themeMenu, setThemeMenu] = useState(false);
   const [lists, setLists] = useState<string[]>([]);
   const [error, setError] = useState(""),
     [drag, setDrag] = useState(false);
@@ -174,16 +173,7 @@ function App() {
               .reverse(),
           },
         ]
-      : [
-          {
-            name: "",
-            jobs: done.filter((j) =>
-              (j.title + " " + j.author)
-                .toLowerCase()
-                .includes(query.toLowerCase()),
-            ),
-          },
-        ];
+      : [{ name: "", jobs: done }];
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -321,16 +311,6 @@ function App() {
           </div>
         )}
         <div className="content">
-          {view === "Completed" && (
-            <input
-              className="search"
-              type="search"
-              placeholder="Search completed downloads"
-              aria-label="Search completed downloads"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          )}
           {groups.every((g) => !g.jobs.length) && (
             <div className="empty">
               <div className="empty-icon">
@@ -339,9 +319,7 @@ function App() {
               <h2>
                 {view === "Downloads"
                   ? "Paste a YouTube link"
-                  : query
-                    ? "No matches"
-                    : "No completed downloads"}
+                  : "No completed downloads"}
               </h2>
               {view === "Downloads" && (
                 <p>Press ⌘V or drop a video or playlist link here.</p>
@@ -369,7 +347,7 @@ function App() {
           </button>
         </footer>
       </main>
-      <OutputPanel />
+      {snap?.settings.terminal_enabled && <OutputPanel />}
       {prefs && snap && (
         <Sheet title="Settings" close={() => setPrefs(false)}>
           <div className="pref-row">
@@ -410,6 +388,14 @@ function App() {
               ))}
             </div>
           </div>
+          <label className="pref-row">
+            <b>Enable Terminal</b>
+            <input
+              type="checkbox"
+              checked={snap.settings.terminal_enabled}
+              onChange={e => save({ terminal_enabled: e.currentTarget.checked })}
+            />
+          </label>
         </Sheet>
       )}
       {lists[0] && tools?.missing.length === 0 && !prefs && (
