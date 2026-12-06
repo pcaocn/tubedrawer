@@ -366,32 +366,37 @@ fn export_with(
         .tempfile_in(destination.parent().ok_or("Missing output folder")?)
         .map_err(message)?;
     let mut cmd = tools::command("ffmpeg")?;
-    cmd.current_dir(dir.path())
-        .args([
-            "-nostdin",
-            "-v",
-            "error",
-            "-abort_on",
-            "empty_output_stream",
-            "-y",
-            "-protocol_whitelist",
-            "file",
-            "-f",
-            "concat",
-            "-safe",
-            "1",
-            "-i",
-            "inputs.ffconcat",
-            "-map",
-            "0",
-            "-c",
-            "copy",
-            "-map_chapters",
-            "-1",
-            "-f",
-            ext,
-        ])
-        .arg(temp.path());
+    cmd.current_dir(dir.path()).args([
+        "-nostdin",
+        "-v",
+        "error",
+        "-abort_on",
+        "empty_output_stream",
+        "-y",
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        "concat",
+        "-safe",
+        "1",
+        "-i",
+        "inputs.ffconcat",
+        "-map",
+        "0",
+        "-c",
+        "copy",
+        "-map_chapters",
+        "-1",
+    ]);
+    if audio {
+        // Xing/LAME gapless durations omit padding that is still present in the
+        // copied packets. Use those packets' durations for the joined timeline.
+        cmd.args([
+            "-bsf:a",
+            "setts=ts='if(N,PREV_OUTDTS+max(1,PREV_OUTDURATION),0)'",
+        ]);
+    }
+    cmd.args(["-f", ext]).arg(temp.path());
     execute(cmd, stopping)?;
     let (streams, actual_duration) = probe(temp.path(), stopping)?;
     if streams.len() != tracks
