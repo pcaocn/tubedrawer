@@ -235,9 +235,13 @@ impl Runtime {
             q.jobs[i].work = Some(work.clone());
             q.save(i)?;
             let _ = dir.keep();
+            let operation = match job.format {
+                crate::queue::DownloadFormat::Mp4 => "download",
+                crate::queue::DownloadFormat::Mp3 => "download-mp3",
+            };
             let mut child = Command::new(&self.worker)
                 .process_group(0)
-                .args(["--worker", "download", &job.video])
+                .args(["--worker", operation, &job.video])
                 .arg(&work)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -288,7 +292,7 @@ impl Runtime {
                     j.total = total;
                     persist = false;
                 }
-                Update::Stage { stage } if matches!(stage.as_str(), "Merging" | "Validating") => {
+                Update::Stage { stage } if matches!(stage.as_str(), "Merging" | "Preparing MP3" | "Validating") => {
                     j.stage = stage
                 }
                 Update::Stage { .. } => return Err("Unknown worker stage".into()),
@@ -375,7 +379,7 @@ impl Runtime {
         }
         Ok(payload)
     }
-    pub fn combine(&self, ids: &[String], destination: PathBuf, fetch_matching: bool) -> Result<()> {
+    pub fn combine(&self, ids: &[String], destination: PathBuf, fetch_matching: bool) -> Result<usize> {
         let _export = self.combine_lock.try_lock().map_err(|_| "An export is already running")?;
         let sources = {
             let q = self.queue.lock().unwrap();

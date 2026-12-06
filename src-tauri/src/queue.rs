@@ -23,6 +23,23 @@ pub struct Settings {
     pub terminal_enabled: bool,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadFormat {
+    #[default]
+    Mp4,
+    Mp3,
+}
+
+impl DownloadFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Mp4 => "mp4",
+            Self::Mp3 => "mp3",
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Job {
     pub id: String,
@@ -37,6 +54,8 @@ pub struct Job {
     pub file: Option<PathBuf>,
     #[serde(default)]
     pub file_inode: Option<u64>,
+    #[serde(default)]
+    pub format: DownloadFormat,
     pub resolution: u32,
     pub extension: String,
     pub bytes: u64,
@@ -205,6 +224,9 @@ impl Queue {
         Ok(())
     }
     pub fn enqueue(&mut self, videos: Vec<String>) -> Result<()> {
+        self.enqueue_format(videos, DownloadFormat::Mp4)
+    }
+    pub fn enqueue_format(&mut self, videos: Vec<String>, format: DownloadFormat) -> Result<()> {
         if videos.iter().any(|s| !valid_video(s)) {
             return Err("Invalid video ID".into());
         }
@@ -213,6 +235,7 @@ impl Queue {
         for video in videos {
             if self.jobs.iter().chain(added.iter()).any(|j| {
                 j.video == video
+                    && j.format == format
                     && j.folder == self.settings.folder
                     && (j.busy() || j.stage == "Queued")
             }) {
@@ -230,7 +253,8 @@ impl Queue {
                 file: None,
                 file_inode: None,
                 resolution: 0,
-                extension: String::new(),
+                format,
+                extension: format.extension().into(),
                 bytes: 0,
                 total: 0,
                 track: String::new(),
@@ -276,7 +300,8 @@ impl Queue {
             .ok_or_else(|| "Unknown job".into())
     }
     pub fn publish(&mut self, i: usize, work: &Path, ext: &str) -> Result<()> {
-        if !matches!(ext, "mp4" | "webm") {
+        let format = self.jobs[i].format;
+        if ext != format.extension() && !(ext == "webm" && format == DownloadFormat::Mp4) {
             return Err("Unsupported output type".into());
         }
         let source = work.join(format!("result.{ext}"));

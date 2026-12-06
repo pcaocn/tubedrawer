@@ -139,3 +139,26 @@ fn a_saved_job_with_an_old_resolution_cap_uses_the_current_queue_policy() {
     assert_eq!(reopened.next(), Some(0));
     assert!(serde_json::to_value(&reopened.jobs[0]).unwrap().get("quality").is_none());
 }
+
+#[test]
+fn same_link_can_queue_both_formats_and_publish_mp3_after_restart() {
+    use tubedrawer::queue::DownloadFormat;
+    let root = tempdir().unwrap();
+    let downloads = root.path().join("Downloads");
+    fs::create_dir(&downloads).unwrap();
+    let ids = vec!["abcdefghijk".to_owned()];
+    let mut queue = Queue::open(root.path(), downloads.clone()).unwrap();
+    queue.enqueue(ids.clone()).unwrap();
+    for _ in 0..2 {
+        queue.enqueue_format(ids.clone(), DownloadFormat::Mp3).unwrap();
+    }
+    assert_eq!(queue.jobs.len(), 2);
+    drop(queue);
+    let mut queue = Queue::open(root.path(), downloads.clone()).unwrap();
+    assert_eq!(queue.jobs[1].format, DownloadFormat::Mp3);
+    let temp = tempdir().unwrap();
+    fs::write(temp.path().join("result.mp3"), "audio").unwrap();
+    assert!(queue.publish(0, temp.path(), "mp3").is_err());
+    queue.publish(1, temp.path(), "mp3").unwrap();
+    assert_eq!(fs::read(downloads.join("abcdefghijk.mp3")).unwrap(), b"audio");
+}

@@ -1,5 +1,5 @@
 use crate::{
-    queue::{Result, message, valid_video},
+    queue::{DownloadFormat, Result, message, valid_video},
     tools,
 };
 use serde_json::{Value, json};
@@ -82,7 +82,7 @@ fn playlist(id: &str) -> Result<()> {
     );
     Ok(())
 }
-fn configure(cmd: &mut Command, dir: &Path) {
+fn configure(cmd: &mut Command, dir: &Path, format: DownloadFormat) {
     let metadata = r#"before_dl:TD {"event":"metadata","title":%(title)j,"author":%(channel,uploader)j,"width":%(width)j,"height":%(height)j,"duration":%(duration)j}"#;
     let progress = r#"download:TD {"event":"progress","video":%(info.vcodec)j,"audio":%(info.acodec)j,"total":%(progress.total_bytes)j,"bytes":%(progress.downloaded_bytes)j,"display":%(progress._default_template)j}"#;
     cmd.current_dir(dir)
@@ -94,29 +94,46 @@ fn configure(cmd: &mut Command, dir: &Path) {
             "--progress-delta",
             "0.4",
         ])
-        .args([
-            "--match-filters",
-            "!is_live",
+        .args(["--match-filters", "!is_live", "-o", "result.%(ext)s"]);
+    match format {
+        DownloadFormat::Mp4 => cmd.args([
             "--merge-output-format",
             "mp4",
             "--remux-video",
             "mp4",
-        ])
-        .args(["-o", "result.%(ext)s", "-f", "bv*+ba/b", "-S", "res"])
-        .args(["--print", metadata, "--progress-template", progress])
+            "-f",
+            "bv*+ba/b",
+            "-S",
+            "res",
+        ]),
+        DownloadFormat::Mp3 => cmd.args([
+            "-f",
+            "ba",
+            "-x",
+            "--audio-format",
+            "mp3",
+            "--audio-quality",
+            "320K",
+            // Lower MPEG sample rates cap MP3 at 160 kb/s. Keep 44.1/48 kHz
+            // sources at their native rate and negotiate MPEG-1 for other inputs.
+            "--postprocessor-args",
+            "ExtractAudio+ffmpeg_o:-af aformat=sample_rates=32000|44100|48000",
+        ]),
+    };
+    cmd.args(["--print", metadata, "--progress-template", progress])
         .args(["--print", r#"post_process:TD {"event":"merge"}"#])
         .args([
             "--print",
             r#"after_move:TD {"event":"saved","ext":%(ext)j}"#,
         ]);
 }
-fn validate(file: &Path, expected: Option<f64>) -> Result<()> {
+fn validate(file: &Path, expected: Option<f64>, format: DownloadFormat) -> Result<()> {
     let result = tools::command("ffprobe")?
         .args([
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type:format=duration,format_name",
+            "stream=codec_type,codec_name:format=duration,format_name",
             "-of",
             "json",
         ])
@@ -125,31 +142,42 @@ fn validate(file: &Path, expected: Option<f64>) -> Result<()> {
         .map_err(message)?;
     if !result.status.success() {
         return Err(format!(
-            "Cannot read downloaded MP4. {}",
+            "Cannot read downloaded file. {}",
             tools::last_error(&result.stderr)
         ));
     }
     let info: Value = serde_json::from_slice(&result.stdout).map_err(message)?;
-    let streams = info["streams"].as_array().ok_or("Missing MP4 tracks")?;
+    let streams = info["streams"].as_array().ok_or("Missing media tracks")?;
     let len = info["format"]["duration"]
         .as_str()
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(0.);
-    if !["video", "audio"]
-        .iter()
-        .all(|k| streams.iter().any(|s| s["codec_type"] == *k))
+    let valid_tracks = match format {
+        DownloadFormat::Mp4 => ["video", "audio"]
+            .iter()
+            .all(|k| streams.iter().any(|s| s["codec_type"] == *k)),
+        DownloadFormat::Mp3 => {
+            streams.len() == 1
+                && streams[0]["codec_name"] == "mp3"
+                && streams[0]["codec_type"] == "audio"
+        }
+    };
+    if !valid_tracks
         || !info["format"]["format_name"]
             .as_str()
             .unwrap_or("")
             .split(',')
-            .any(|v| v == "mp4")
+            .any(|v| v == format.extension())
         || !len.is_finite()
         || len <= 0.
     {
-        return Err("yt-dlp output is missing a playable audio or video track.".into());
+        return Err(format!(
+            "Invalid {} output or missing media tracks.",
+            format.extension().to_uppercase()
+        ));
     }
     if expected.is_some_and(|s| (s - len).abs() > 2f64.max(s * 0.01)) {
-        return Err("MP4 duration differs from the source.".into());
+        return Err("Downloaded duration differs from the source.".into());
     }
     Ok(())
 }
@@ -214,7 +242,7 @@ fn track_progress(event: &Value) -> Option<Value> {
     }))
 }
 
-fn capture(cmd: &mut Command, dir: &Path) -> Result<()> {
+fn capture(cmd: &mut Command, dir: &Path, format: DownloadFormat) -> Result<()> {
     let mut duration = None;
     let mut saved = false;
     read_output(cmd, |line| {
@@ -226,12 +254,16 @@ fn capture(cmd: &mut Command, dir: &Path) -> Result<()> {
         match e["event"].as_str() {
             Some("metadata") => {
                 duration = e["duration"].as_f64();
-                let resolution = e["height"]
-                    .as_u64()
-                    .unwrap_or(0)
-                    .min(e["width"].as_u64().unwrap_or(u64::MAX));
+                let resolution = if format == DownloadFormat::Mp3 {
+                    0
+                } else {
+                    e["height"]
+                        .as_u64()
+                        .unwrap_or(0)
+                        .min(e["width"].as_u64().unwrap_or(u64::MAX))
+                };
                 emit(
-                    json!({"kind":"metadata","author":e["author"].as_str().unwrap_or(""),"title":e["title"].as_str().unwrap_or("YouTube video"),"resolution":resolution,"extension":"mp4","total":0}),
+                    json!({"kind":"metadata","author":e["author"].as_str().unwrap_or(""),"title":e["title"].as_str().unwrap_or("YouTube video"),"resolution":resolution,"extension":format.extension(),"total":0}),
                 );
             }
             Some("progress") => {
@@ -239,28 +271,34 @@ fn capture(cmd: &mut Command, dir: &Path) -> Result<()> {
                     emit(update);
                 }
             }
-            Some("merge") => emit(json!({"kind":"stage","stage":"Merging"})),
-            Some("saved") => saved = e["ext"] == "mp4",
+            Some("merge") => emit(
+                json!({"kind":"stage","stage":if format == DownloadFormat::Mp3 { "Preparing MP3" } else { "Merging" }}),
+            ),
+            Some("saved") => saved = e["ext"] == format.extension(),
             _ => (),
         }
         Ok(())
     })?;
     if !saved {
-        return Err("yt-dlp did not produce an on-demand MP4.".into());
+        return Err(format!(
+            "yt-dlp did not produce an on-demand {}.",
+            format.extension().to_uppercase()
+        ));
     }
-    let path = dir.join("result.mp4");
+    let path = dir.join(format!("result.{}", format.extension()));
     emit(json!({"kind":"stage","stage":"Validating"}));
-    validate(&path, duration)?;
+    validate(&path, duration, format)?;
     let bytes = path.metadata().map_err(message)?.len();
     emit(json!({"kind":"progress","bytes":bytes,"total":bytes}));
-    emit(json!({"kind":"ready","extension":"mp4"}));
+    emit(json!({"kind":"ready","extension":format.extension()}));
     Ok(())
 }
 pub fn run(args: &[String]) -> Result<()> {
     match args {
         [cmd, id] if cmd == "playlist" => playlist(id),
         // Accept the old worker argument layout when launched by older scripts.
-        [cmd, id, dir] | [cmd, id, _, dir] if cmd == "download" && valid_video(id) =>
+        [cmd, id, dir] | [cmd, id, _, dir]
+            if matches!(cmd.as_str(), "download" | "download-mp3") && valid_video(id) =>
         {
             let missing = tools::status().missing;
             if !missing.is_empty() {
@@ -270,11 +308,16 @@ pub fn run(args: &[String]) -> Result<()> {
                 ));
             }
             let dir = Path::new(dir).canonicalize().map_err(message)?;
+            let format = if cmd == "download-mp3" {
+                DownloadFormat::Mp3
+            } else {
+                DownloadFormat::Mp4
+            };
             let mut cmd = base()?;
-            configure(&mut cmd, &dir);
+            configure(&mut cmd, &dir, format);
             cmd.arg("--")
                 .arg(format!("https://www.youtube.com/watch?v={id}"));
-            capture(&mut cmd, &dir)
+            capture(&mut cmd, &dir, format)
         }
         _ => Err("Invalid download worker arguments".into()),
     }
@@ -287,10 +330,13 @@ mod tests {
     #[test]
     fn progress_forwards_the_printed_status_even_without_byte_counts() {
         let display = " 10.3% of ~1.06GiB at 2.22MiB/s ETA 03:27 (frag 89/859)";
-        let video = track_progress(&json!({"bytes":100, "total":100, "audio":"none", "display":display})).unwrap();
+        let video =
+            track_progress(&json!({"bytes":100, "total":100, "audio":"none", "display":display}))
+                .unwrap();
         assert_eq!(video["display"], display);
         assert_eq!(video["track"], "Video");
-        let audio = track_progress(&json!({"video":"none","display":"Unknown % at Unknown B/s"})).unwrap();
+        let audio =
+            track_progress(&json!({"video":"none","display":"Unknown % at Unknown B/s"})).unwrap();
         assert_eq!(audio["track"], "Audio");
         assert_eq!(audio["display"], "Unknown % at Unknown B/s");
     }
@@ -315,14 +361,43 @@ mod tests {
         let info_path = dir.path().join("source.info.json");
         std::fs::write(&info_path, serde_json::to_vec(&info).unwrap()).unwrap();
         let mut cmd = base().unwrap();
-        configure(&mut cmd, dir.path());
+        configure(&mut cmd, dir.path(), DownloadFormat::Mp4);
         let args: Vec<_> = cmd.get_args().filter_map(|arg| arg.to_str()).collect();
         assert!(args.windows(2).any(|pair| pair == ["-f", "bv*+ba/b"]));
         assert!(args.windows(2).any(|pair| pair == ["-S", "res"]));
         cmd.arg("--enable-file-urls")
             .arg("--load-info-json")
-            .arg(info_path);
-        capture(&mut cmd, dir.path()).unwrap();
+            .arg(&info_path);
+        capture(&mut cmd, dir.path(), DownloadFormat::Mp4).unwrap();
+        // A missing video URL makes this fail if MP3 mode ever requests a video stream.
+        let audio_dir = tempfile::tempdir().unwrap();
+        let mut audio_info = info;
+        audio_info["formats"][0]["url"] = json!("file:///nonexistent-tubedrawer-video.mp4");
+        std::fs::write(&info_path, serde_json::to_vec(&audio_info).unwrap()).unwrap();
+        let mut audio_cmd = base().unwrap();
+        configure(&mut audio_cmd, audio_dir.path(), DownloadFormat::Mp3);
+        audio_cmd
+            .arg("--enable-file-urls")
+            .arg("--load-info-json")
+            .arg(&info_path);
+        capture(&mut audio_cmd, audio_dir.path(), DownloadFormat::Mp3).unwrap();
+        let result = audio_dir.path().join("result.mp3");
+        let probe = tools::command("ffprobe")
+            .unwrap()
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=bit_rate",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(result)
+            .output()
+            .unwrap();
+        assert!(probe.status.success());
+        assert_eq!(String::from_utf8(probe.stdout).unwrap().trim(), "320000");
+        assert_eq!(std::fs::read_dir(audio_dir.path()).unwrap().count(), 1);
         for (track, input) in [("v:0", video), ("a:0", audio)] {
             let digest = |path: &Path| {
                 let out = tools::command("ffmpeg")

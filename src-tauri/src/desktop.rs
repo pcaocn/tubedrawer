@@ -6,7 +6,7 @@ use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
 };
 use tubedrawer::{
-    queue::{Job, Queue, Result, Settings, message},
+    queue::{DownloadFormat, Job, Queue, Result, Settings, message},
     runner::Runtime,
     tools::{self, ToolStatus},
 };
@@ -29,8 +29,8 @@ fn terminal_output(runtime: State<Runtime>, after: u64) -> Vec<tubedrawer::outpu
     runtime.output.since(after)
 }
 #[tauri::command]
-fn enqueue(runtime: State<Runtime>, videos: Vec<String>) -> Result<()> {
-    runtime.queue.lock().unwrap().enqueue(videos)?;
+fn enqueue(runtime: State<Runtime>, videos: Vec<String>, format: Option<DownloadFormat>) -> Result<()> {
+    runtime.queue.lock().unwrap().enqueue_format(videos, format.unwrap_or_default())?;
     runtime.pump();
     Ok(())
 }
@@ -94,7 +94,7 @@ fn download_tools(runtime: State<Runtime>) -> ToolStatus {
     status
 }
 #[tauri::command]
-async fn combine_completed(runtime: State<'_, Runtime>, ids: Vec<String>, destination: std::path::PathBuf, fetch_matching: bool) -> Result<()> {
+async fn combine_completed(runtime: State<'_, Runtime>, ids: Vec<String>, destination: std::path::PathBuf, fetch_matching: bool) -> Result<usize> {
     let runtime = runtime.inner().clone();
     tauri::async_runtime::spawn_blocking(move || runtime.combine(&ids, destination, fetch_matching)).await.map_err(message)?
 }

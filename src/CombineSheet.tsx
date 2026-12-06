@@ -2,21 +2,26 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { Sheet } from "./Sheet";
-import type { Job } from "./types";
+import type { DownloadFormat, Job } from "./types";
 
 export function CombineSheet({ jobs, folder, close }: {
   jobs: Job[];
   folder: string;
   close: () => void;
 }) {
+  const [format, setFormat] = useState<DownloadFormat>(() =>
+    jobs.filter(j => j.format === "mp4").length >= 2 ? "mp4" : "mp3");
+  const audio = format === "mp3";
+  const eligible = jobs.filter(j => j.format === format);
   const [order, setOrder] = useState<string[]>([]);
   const [fetchMatching, setFetchMatching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
-  const available = new Map(jobs.map(job => [job.id, job]));
+  const [converted, setConverted] = useState(0);
+  const available = new Map(eligible.map(job => [job.id, job]));
   const selected = order.filter(id => available.has(id));
-  const ordered = [...selected.map(id => available.get(id)!), ...jobs.filter(job => !selected.includes(job.id))];
+  const ordered = [...selected.map(id => available.get(id)!), ...eligible.filter(job => !selected.includes(job.id))];
 
   function move(index: number, step: number) {
     const next = [...selected];
@@ -29,11 +34,11 @@ export function CombineSheet({ jobs, folder, close }: {
     setBusy(true);
     try {
       const destination = await save({
-        title: "Save combined video", defaultPath: folder + "/Combined.mp4",
-        filters: [{ name: "MP4 video", extensions: ["mp4"] }],
+        title: audio ? "Save combined audio" : "Save combined video", defaultPath: folder + "/Combined." + format,
+        filters: [{ name: audio ? "MP3 audio" : "MP4 video", extensions: [format] }],
       });
       if (!destination) return;
-      await invoke("combine_completed", { ids: selected, destination, fetchMatching });
+      setConverted(await invoke<number>("combine_completed", { ids: selected, destination, fetchMatching: !audio && fetchMatching }));
       setSaved(destination);
     } catch (e) {
       setError(String(e));
@@ -43,9 +48,15 @@ export function CombineSheet({ jobs, folder, close }: {
   }
 
   return (
-    <Sheet title="Combine videos" close={close} busy={busy}>
-      {saved ? <p role="status" className="export-path">Saved to {saved}</p> : <>
-        <p>Select videos in playback order. FFmpeg copies their existing video and audio tracks.</p>
+    <Sheet title={audio ? "Combine MP3s" : "Combine videos"} close={close} busy={busy}>
+      {saved ? <p role="status" className="export-path">Saved to {saved}
+        {audio && <><br />{converted ? `${converted} ${converted === 1 ? "track was" : "tracks were"} converted at 320 kb/s.` : "All MP3 tracks were copied without re-encoding."}</>}</p> : <>
+        {jobs.some(j => j.format !== format) && <select aria-label="Files to combine" value={format} disabled={busy}
+          onChange={e => { setFormat(e.target.value as DownloadFormat); setOrder([]); setError(""); }}>
+          <option value="mp4">MP4 video</option><option value="mp3">MP3 audio</option>
+        </select>}
+        <p>{audio ? "Select MP3s in playback order. Compatible tracks are copied. Tracks that need a different sample rate or channel count are converted at 320 kb/s." :
+          "Select videos in playback order. FFmpeg copies their existing video and audio tracks."}</p>
         <div className="entries combine-entries">
           {ordered.map((job, index) => {
             const checked = index < selected.length;
@@ -64,13 +75,13 @@ export function CombineSheet({ jobs, folder, close }: {
             </div>;
           })}
         </div>
-        <label><input type="checkbox" checked={fetchMatching} disabled={busy}
-          onChange={e => setFetchMatching(e.target.checked)} /> Fetch matching video tracks from YouTube if needed</label>
+        {!audio && <label><input type="checkbox" checked={fetchMatching} disabled={busy}
+          onChange={e => setFetchMatching(e.target.checked)} /> Fetch matching video tracks from YouTube if needed</label>}
         {error && <p role="alert" className="export-error">{error}</p>}
         <div className="sheet-foot">
           <small>{selected.length} selected</small>
           <button className="primary" disabled={busy || selected.length < 2} onClick={() => void combine()}>
-            {busy ? (fetchMatching ? "Preparing tracks and combining…" : "Combining…") : "Save combined MP4…"}
+            {busy ? (!audio && fetchMatching ? "Preparing tracks and combining…" : "Combining…") : `Save combined ${format.toUpperCase()}…`}
           </button>
         </div>
       </>}

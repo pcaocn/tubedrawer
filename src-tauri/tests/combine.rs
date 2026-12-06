@@ -124,3 +124,73 @@ fn combines_in_order_without_reencoding_or_overwriting() {
             .all(|e| !e.file_name().to_string_lossy().starts_with(".tubedrawer-"))
     );
 }
+
+#[test]
+#[ignore = "requires ffmpeg and ffprobe"]
+fn combines_mp3_packets_and_only_converts_incompatible_tracks() {
+    let root = tempfile::tempdir().unwrap();
+    let make = |name: &str, freq: u32, rate: u32, channels: &str, bitrate: &str| {
+        let path = root.path().join(name);
+        success(
+            tools::command("ffmpeg")
+                .unwrap()
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("sine=frequency={freq}:sample_rate={rate}"),
+                    "-t",
+                    "1",
+                    "-ac",
+                    channels,
+                    "-c:a",
+                    "libmp3lame",
+                    "-b:a",
+                    bitrate,
+                ])
+                .arg(&path),
+        );
+        Source {
+            path,
+            inode: None,
+            video: String::new(),
+        }
+    };
+    let inputs = [
+        make("part 'two'.mp3", 440, 44100, "2", "128k"),
+        make("part one.mp3", 220, 44100, "2", "192k"),
+        make("mono.mp3", 880, 24000, "1", "96k"),
+    ];
+    let out = root.path().join("first.mp3");
+    let mut expected = packets(&inputs[0].path, "a");
+    expected.extend(packets(&inputs[1].path, "a"));
+    assert_eq!(export(&inputs[..2], &out, false, || false).unwrap(), 0);
+    assert_eq!(packets(&out, "a"), expected);
+    let mixed = root.path().join("mixed.mp3");
+    assert_eq!(export(&inputs, &mixed, false, || false).unwrap(), 1);
+    let joined = packets(&mixed, "a");
+    assert!(joined.len() > expected.len() && joined.starts_with(&expected));
+    // At 44.1 kHz each MPEG-1 Layer III frame holds 1152 samples.
+    // 320 kb/s frames therefore contain either 1044 or 1045 bytes.
+    let sizes = success(
+        tools::command("ffprobe")
+            .unwrap()
+            .args([
+                "-v",
+                "error",
+                "-show_packets",
+                "-show_entries",
+                "packet=size",
+                "-of",
+                "json",
+            ])
+            .arg(&mixed),
+    );
+    let sizes: Value = serde_json::from_slice(&sizes).unwrap();
+    for packet in &sizes["packets"].as_array().unwrap()[expected.len()..] {
+        assert!(matches!(packet["size"].as_str(), Some("1044" | "1045")));
+    }
+    assert!(export(&inputs, &mixed, false, || false).is_err());
+}

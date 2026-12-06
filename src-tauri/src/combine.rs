@@ -75,9 +75,7 @@ fn probe(path: &Path, stopping: &impl Fn() -> bool) -> Result<(Vec<Value>, f64)>
         .filter(|d| d.is_finite() && *d > 0.0)
         .ok_or("Missing or invalid media duration")?;
     let streams = data["streams"].as_array_mut().ok_or("No media streams")?;
-    if !streams.iter().any(|s| s["codec_type"] == "video") {
-        return Err("No video stream".into());
-    }
+
     Ok((std::mem::take(streams), duration))
 }
 
@@ -288,7 +286,7 @@ pub fn export(
     destination: &Path,
     fetch_matching: bool,
     stopping: impl Fn() -> bool,
-) -> Result<()> {
+) -> Result<usize> {
     export_with(
         sources,
         destination,
@@ -304,16 +302,26 @@ fn export_with(
     fetch_matching: bool,
     stopping: &impl Fn() -> bool,
     fetch: impl Fn(&Source, &Value, &Path) -> Result<()>,
-) -> Result<()> {
+) -> Result<usize> {
     if sources.len() < 2 {
-        return Err("Select at least two completed videos.".into());
+        return Err("Select at least two completed files.".into());
     }
+    let is_mp3 = |s: &Source| {
+        s.path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("mp3"))
+    };
+    let audio = is_mp3(&sources[0]);
+    if sources.iter().any(|s| is_mp3(s) != audio) {
+        return Err("Select only MP3 files or only videos for a single export.".into());
+    }
+    let ext = if audio { "mp3" } else { "mp4" };
     if !destination.is_absolute()
         || !destination
             .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+            .is_some_and(|e| e.eq_ignore_ascii_case(ext))
     {
-        return Err("Choose an MP4 output filename.".into());
+        return Err(format!("Choose a .{ext} output filename."));
     }
     let collision = "That output name is already in use. Choose a new filename.";
     if destination.try_exists().map_err(message)? {
@@ -338,84 +346,19 @@ fn export_with(
             duration,
         });
     }
-    // Favor the existing codec shared by the most clips. Ties follow playback order.
-    let mut reference_index = 0;
-    if clips.iter().all(|c| av(&c.streams).is_some()) {
-        let mut counts = std::collections::HashMap::new();
-        let codecs: Vec<_> = clips
-            .iter()
-            .map(|c| {
-                av(&c.streams).unwrap().0["codec_name"]
-                    .as_str()
-                    .unwrap_or("")
-            })
-            .collect();
-        for codec in &codecs {
-            *counts.entry(*codec).or_insert(0usize) += 1;
-        }
-        let most = *counts.values().max().unwrap();
-        reference_index = codecs.iter().position(|c| counts[c] == most).unwrap();
-    }
-    let reference = &clips[reference_index];
-    let expected = &reference.streams;
-    let duration: f64 = clips.iter().map(|c| c.duration).sum();
+    let (tracks, converted) = if audio {
+        (1, prepare_mp3s(&clips, dir.path(), stopping)?)
+    } else {
+        (
+            prepare_videos(&clips, dir.path(), fetch_matching, stopping, fetch)?,
+            0,
+        )
+    };
     let mut manifest = String::from("ffconcat version 1.0\n");
-    for (index, clip) in clips.iter().enumerate() {
-        let alias = format!("clip-{index}.mp4");
-        let path = dir.path().join(&alias);
-        let describe = |error: String| {
-            format!(
-                "{} and {}: {error}",
-                name(&reference.source.path),
-                name(&clip.source.path)
-            )
-        };
-        if expected == &clip.streams {
-            symlink(&clip.source.path, &path).map_err(message)?;
-        } else if let (Some((v, a)), Some((other, audio))) = (av(expected), av(&clip.streams)) {
-            if let Some(diff) = difference(a, audio, false) {
-                return Err(describe(format!("audio {diff}")));
-            }
-            let replacement = if v["codec_name"] != other["codec_name"] {
-                let mismatch = format!(
-                    "video codec {} vs {}",
-                    field(&v["codec_name"]),
-                    field(&other["codec_name"])
-                );
-                if v["width"] != other["width"] || v["height"] != other["height"] {
-                    return Err(describe(format!(
-                        "{mismatch}; dimensions {}×{} vs {}×{}",
-                        v["width"], v["height"], other["width"], other["height"]
-                    )));
-                }
-                if !fetch_matching {
-                    return Err(describe(format!(
-                        "{mismatch}. Enable “Fetch matching video tracks” to try a same-resolution rendition."
-                    )));
-                }
-                let file = dir.path().join(format!("video-{index}.media"));
-                fetch(clip.source, v, &file).map_err(|e| {
-                    format!(
-                        "Could not fetch matching {} video for {}: {e}",
-                        field(&v["codec_name"]),
-                        name(&clip.source.path)
-                    )
-                })?;
-                Some(file)
-            } else {
-                if let Some(diff) = difference(v, other, true) {
-                    return Err(describe(format!("video {diff}")));
-                }
-                None
-            };
-            prepare_av(clip, expected, &path, replacement.as_deref(), stopping)
-                .map_err(describe)?;
-        } else {
-            check_tracks(expected, &clip.streams).map_err(describe)?;
-            symlink(&clip.source.path, &path).map_err(message)?;
-        }
-        manifest.push_str(&format!("file {alias}\n"));
+    for i in 0..clips.len() {
+        manifest.push_str(&format!("file clip-{i}.{ext}\n"));
     }
+    let duration: f64 = clips.iter().map(|clip| clip.duration).sum();
     fs::write(dir.path().join("inputs.ffconcat"), manifest).map_err(message)?;
     // Stage output on the chosen volume so publishing can rename it atomically.
     let temp = tempfile::Builder::new()
@@ -446,12 +389,13 @@ fn export_with(
             "-map_chapters",
             "-1",
             "-f",
-            "mp4",
+            ext,
         ])
         .arg(temp.path());
     execute(cmd, stopping)?;
     let (streams, actual_duration) = probe(temp.path(), stopping)?;
-    if streams.len() != expected.len()
+    if streams.len() != tracks
+        || (audio && streams[0]["codec_name"] != "mp3")
         || (actual_duration - duration).abs() > 0.15 + sources.len() as f64 * 0.06
     {
         return Err("FFmpeg output did not match the selected tracks and duration.".into());
@@ -460,7 +404,7 @@ fn export_with(
         return Err("Export interrupted".into());
     }
     temp.persist_noclobber(destination)
-        .map(|_| ())
+        .map(|_| converted)
         .map_err(|e| {
             if e.error.kind() == std::io::ErrorKind::AlreadyExists {
                 collision.into()
@@ -468,6 +412,169 @@ fn export_with(
                 message(e)
             }
         })
+}
+
+fn prepare_videos(
+    clips: &[Clip],
+    dir: &Path,
+    fetch_matching: bool,
+    stopping: &impl Fn() -> bool,
+    fetch: impl Fn(&Source, &Value, &Path) -> Result<()>,
+) -> Result<usize> {
+    for clip in clips {
+        if !clip.streams.iter().any(|s| s["codec_type"] == "video") {
+            return Err(format!(
+                "{} contains no video track.",
+                name(&clip.source.path)
+            ));
+        }
+    }
+    // Favor the existing codec shared by the most clips. Ties follow playback order.
+    let mut reference_index = 0;
+    if clips.iter().all(|c| av(&c.streams).is_some()) {
+        let mut counts = std::collections::HashMap::new();
+        let codecs: Vec<_> = clips
+            .iter()
+            .map(|c| {
+                av(&c.streams).unwrap().0["codec_name"]
+                    .as_str()
+                    .unwrap_or("")
+            })
+            .collect();
+        for codec in &codecs {
+            *counts.entry(*codec).or_insert(0usize) += 1;
+        }
+        let most = *counts.values().max().unwrap();
+        reference_index = codecs.iter().position(|c| counts[c] == most).unwrap();
+    }
+    let reference = &clips[reference_index];
+    let expected = &reference.streams;
+    for (index, clip) in clips.iter().enumerate() {
+        let alias = format!("clip-{index}.mp4");
+        let path = dir.join(&alias);
+        let describe = |error: String| {
+            format!(
+                "{} and {}: {error}",
+                name(&reference.source.path),
+                name(&clip.source.path)
+            )
+        };
+        if expected == &clip.streams {
+            symlink(&clip.source.path, &path).map_err(message)?;
+        } else if let (Some((v, a)), Some((other, audio))) = (av(expected), av(&clip.streams)) {
+            if let Some(diff) = difference(a, audio, false) {
+                return Err(describe(format!("audio {diff}")));
+            }
+            let replacement = if v["codec_name"] != other["codec_name"] {
+                let mismatch = format!(
+                    "video codec {} vs {}",
+                    field(&v["codec_name"]),
+                    field(&other["codec_name"])
+                );
+                if v["width"] != other["width"] || v["height"] != other["height"] {
+                    return Err(describe(format!(
+                        "{mismatch}; dimensions {}×{} vs {}×{}",
+                        v["width"], v["height"], other["width"], other["height"]
+                    )));
+                }
+                if !fetch_matching {
+                    return Err(describe(format!(
+                        "{mismatch}. Enable “Fetch matching video tracks” to try a same-resolution rendition."
+                    )));
+                }
+                let file = dir.join(format!("video-{index}.media"));
+                fetch(clip.source, v, &file).map_err(|e| {
+                    format!(
+                        "Could not fetch matching {} video for {}: {e}",
+                        field(&v["codec_name"]),
+                        name(&clip.source.path)
+                    )
+                })?;
+                Some(file)
+            } else {
+                if let Some(diff) = difference(v, other, true) {
+                    return Err(describe(format!("video {diff}")));
+                }
+                None
+            };
+            prepare_av(clip, expected, &path, replacement.as_deref(), stopping)
+                .map_err(describe)?;
+        } else {
+            check_tracks(expected, &clip.streams).map_err(describe)?;
+            symlink(&clip.source.path, &path).map_err(message)?;
+        }
+    }
+    Ok(expected.len())
+}
+
+fn prepare_mp3s(clips: &[Clip], dir: &Path, stopping: &impl Fn() -> bool) -> Result<usize> {
+    let mut formats = Vec::with_capacity(clips.len());
+    for clip in clips {
+        let mut audio = clip.streams.iter().filter(|s| s["codec_type"] == "audio");
+        let format = audio.next().and_then(|s| {
+            if s["codec_name"] != "mp3" {
+                return None;
+            }
+            let rate = s["sample_rate"].as_str()?.parse::<u32>().ok()?;
+            let channels = s["channels"].as_u64()?;
+            (rate > 0 && (1..=2).contains(&channels)).then_some((rate, channels))
+        });
+        if audio.next().is_some() || format.is_none() {
+            return Err(format!(
+                "{} must contain one mono or stereo MP3 track.",
+                name(&clip.source.path)
+            ));
+        }
+        formats.push(format.unwrap());
+    }
+    let mut target = formats[0];
+    if formats.iter().any(|&f| f != target) {
+        // Keep stereo where present. Favor the rate that preserves the most input tracks.
+        // Encoding at 320 kb/s requires an MPEG-1 sample rate.
+        let channels = formats.iter().map(|f| f.1).max().unwrap();
+        target = [32000, 44100, 48000]
+            .into_iter()
+            .map(|rate| (rate, channels))
+            .max_by_key(|f| (formats.iter().filter(|&v| v == f).count(), f.0))
+            .unwrap();
+    }
+    let mut converted = 0;
+    for (i, (clip, format)) in clips.iter().zip(formats).enumerate() {
+        let path = dir.join(format!("clip-{i}.mp3"));
+        if format == target && clip.streams.len() == 1 {
+            symlink(&clip.source.path, path).map_err(message)?;
+            continue;
+        }
+        let mut cmd = tools::command("ffmpeg")?;
+        cmd.args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
+        .arg(&clip.source.path)
+        .args(["-map", "0:a:0", "-map_metadata", "-1"]);
+        if format == target {
+            cmd.args(["-c:a", "copy"]);
+        } else {
+            cmd.args([
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "320k",
+                "-ar",
+                &target.0.to_string(),
+                "-ac",
+                &target.1.to_string(),
+            ]);
+            converted += 1;
+        }
+        cmd.arg(&path);
+        execute(cmd, stopping).map_err(|e| format!("{}: {e}", name(&clip.source.path)))?;
+    }
+    Ok(converted)
 }
 
 #[cfg(test)]

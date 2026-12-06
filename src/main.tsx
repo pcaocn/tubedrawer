@@ -18,6 +18,7 @@ import {
   type Settings,
   type Snapshot,
   type Appearance,
+  type DownloadFormat,
 } from "./types";
 import "./style.css";
 
@@ -26,12 +27,13 @@ interface ToolStatus { brew: boolean; missing: string[] }
 function App() {
   const [tools, setTools] = useState<ToolStatus>();
   const [installing, setInstalling] = useState<"ffmpeg" | "tools" | null>(null);
+  const [format, setFormat] = useState<DownloadFormat>("mp4");
   const [combineOpen, setCombineOpen] = useState(false);
   const [snap, setSnap] = useState<Snapshot>(),
     [view, setView] = useState<"Downloads" | "Completed">("Downloads");
   const [prefs, setPrefs] = useState(false),
     [themeMenu, setThemeMenu] = useState(false);
-  const [lists, setLists] = useState<string[]>([]);
+  const [lists, setLists] = useState<{ id: string; format: DownloadFormat }[]>([]);
   const [error, setError] = useState(""),
     [drag, setDrag] = useState(false);
   const report = (e: unknown) => setError(String(e));
@@ -137,10 +139,10 @@ function App() {
       setError(
         invalid.length ? "Unrecognized link: " + invalid.join(", ") : "",
       );
-      if (playlists.length) setLists((l) => [...l, ...playlists]);
-      if (videos.length) await invoke("enqueue", { videos });
+      if (playlists.length) setLists((l) => [...l, ...playlists.map(id => ({id, format}))]);
+      if (videos.length) await invoke("enqueue", { videos, format });
     },
-    [refreshTools],
+    [refreshTools, format],
   );
   useEffect(() => {
     const pasted = (e: ClipboardEvent) => {
@@ -161,6 +163,11 @@ function App() {
   }, [intake]);
   const all = snap?.jobs ?? [],
     done = all.filter((j) => j.stage === "Completed").reverse();
+  const mp3Count = done.filter(j => j.format === "mp3").length;
+  const canCombineAudio = mp3Count >= 2;
+  const canCombineVideo = done.length - mp3Count >= 2;
+  const combineLabel = canCombineAudio && canCombineVideo ? "Combine files…"
+    : mp3Count > 0 && !canCombineVideo ? "Combine MP3s…" : "Combine videos…";
   const activeResolutions = [...new Set(all
     .filter(j => ["Downloading", "Merging", "Validating", "Publishing"].includes(j.stage) && j.resolution > 0)
     .map(j => j.resolution))].sort((a, b) => b - a);
@@ -251,8 +258,8 @@ function App() {
           )}
           <div className="actions">
             {view === "Completed" && done.length > 0 && (
-              <button disabled={done.length < 2 || !tools || tools.missing.includes("ffmpeg")}
-                onClick={() => setCombineOpen(true)}>Combine videos…</button>
+              <button disabled={(!canCombineAudio && !canCombineVideo) || !tools || tools.missing.includes("ffmpeg")}
+                onClick={() => setCombineOpen(true)}>{combineLabel}</button>
             )}
             <div className="appearance"
               onBlur={e => {
@@ -291,12 +298,18 @@ function App() {
                 </div>
               )}
             </div>
+            {view === "Downloads" && <select aria-label="Download format" value={format}
+              onChange={e => setFormat(e.target.value as DownloadFormat)}>
+              <option value="mp4">MP4 video</option>
+              <option value="mp3">MP3 audio</option>
+            </select>}
             <button
               className="primary"
+              title={`Paste link as ${format.toUpperCase()}`}
               onClick={() => void readText().then(intake).catch(report)}
             >
               <Icon name="paste" size={15} />
-              Paste Link
+              {view === "Completed" && format === "mp3" ? "Paste MP3 Link" : "Paste Link"}
             </button>
           </div>
         </header>
@@ -418,10 +431,11 @@ function App() {
       )}
       {lists[0] && tools?.missing.length === 0 && !prefs && (
         <PlaylistSheet
-          key={lists[0]}
-          id={lists[0]}
+          key={lists[0].id}
+          id={lists[0].id}
+          format={lists[0].format}
           onClose={() => setLists((p) => p.slice(1))}
-          onDownload={(videos) => invoke("enqueue", { videos })}
+          onDownload={(videos) => invoke("enqueue", { videos, format: lists[0].format })}
         />
       )}
     </div>

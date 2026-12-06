@@ -1,3 +1,4 @@
+export type DownloadFormat = "mp4" | "mp3";
 export type Appearance = "system" | "light" | "dark";
 export interface Settings {
   folder: string;
@@ -16,6 +17,7 @@ export interface Job {
   file: string | null;
   resolution: number;
   extension: string;
+  format: DownloadFormat;
   bytes: number;
   total: number;
   track: string;

@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Sheet } from "./Sheet";
-import { type Playlist } from "./types";
+import { type Playlist, type DownloadFormat } from "./types";
 export function PlaylistSheet({
   id,
+  format,
   onClose,
   onDownload,
 }: {
   id: string;
+  format: DownloadFormat;
   onClose: () => void;
   onDownload: (ids: string[]) => Promise<void>;
 }) {
@@ -100,7 +102,7 @@ export function PlaylistSheet({
               onClick={() => void confirm()}
             >
               Download {selected.size}{" "}
-              {selected.size === 1 ? "video" : "videos"}
+              {format.toUpperCase()} {selected.size === 1 ? "file" : "files"}
             </button>
           </div>
         </>
