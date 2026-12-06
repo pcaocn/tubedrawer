@@ -1,12 +1,13 @@
 use serde::Serialize;
-use std::{path::PathBuf, process::Command};
+use std::process::Command;
 use tauri::{
     Emitter, Manager, State,
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
 };
 use tubedrawer::{
-    queue::{Job, Queue, Result, Settings, message, valid_video},
+    queue::{Job, Queue, Result, Settings, message},
     runner::Runtime,
+    tools::{self, ToolStatus},
 };
 
 #[derive(Serialize)]
@@ -56,24 +57,6 @@ async fn playlist(runtime: State<'_, Runtime>, id: String) -> Result<serde_json:
         .map_err(message)?
 }
 #[tauri::command]
-fn open_video(runtime: State<Runtime>, id: String) -> Result<()> {
-    let video = {
-        let q = runtime.queue.lock().unwrap();
-        q.jobs[q.index(&id)?].video.clone()
-    };
-    if !valid_video(&video) {
-        return Err("Invalid YouTube video ID".into());
-    }
-    let status = Command::new("/usr/bin/open")
-        .arg(format!("https://www.youtube.com/watch?v={video}"))
-        .status()
-        .map_err(message)?;
-    if !status.success() {
-        return Err("macOS could not open this video".into());
-    }
-    Ok(())
-}
-#[tauri::command]
 fn open_item(runtime: State<Runtime>, id: Option<String>, reveal: bool) -> Result<()> {
     let q = runtime.queue.lock().unwrap();
     let mut cmd = Command::new("/usr/bin/open");
@@ -99,14 +82,31 @@ fn open_item(runtime: State<Runtime>, id: Option<String>, reveal: bool) -> Resul
     }
     Ok(())
 }
-fn worker_path() -> std::io::Result<PathBuf> {
-    let path = std::env::current_exe()?.with_file_name("tubedrawer-worker");
-    #[cfg(debug_assertions)]
-    if !path.is_file() {
-        return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("binaries/tubedrawer-worker-aarch64-apple-darwin"));
+#[tauri::command]
+fn download_tools(runtime: State<Runtime>) -> ToolStatus {
+    let status = tools::status();
+    runtime.set_tools_ready(status.missing.is_empty());
+    status
+}
+#[tauri::command]
+async fn install_download_tools(runtime: State<'_, Runtime>) -> Result<ToolStatus> {
+    let status = tauri::async_runtime::spawn_blocking(tools::install)
+        .await
+        .map_err(message)??;
+    runtime.set_tools_ready(status.missing.is_empty());
+    Ok(status)
+}
+#[tauri::command]
+fn homebrew_website() -> Result<()> {
+    let status = Command::new("/usr/bin/open")
+        .arg("https://brew.sh/")
+        .status()
+        .map_err(message)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Could not open the Homebrew website".into())
     }
-    Ok(path)
 }
 pub fn run() {
     let app = tauri::Builder::default()
@@ -154,15 +154,25 @@ pub fn run() {
         .setup(|app| {
             let q = Queue::open(&app.path().app_data_dir()?, app.path().download_dir()?)?;
             let handle = app.handle().clone();
-            let runtime = Runtime::new(q, worker_path()?, move || {
+            let runtime = Runtime::new(q, std::env::current_exe()?, move || {
                 let _ = handle.emit("queue-changed", ());
             });
             app.manage(runtime.clone());
-            runtime.pump();
+            runtime.set_tools_ready(tools::status().missing.is_empty());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            snapshot, enqueue, settings, cancel, retry, remove_failed, playlist, open_item, open_video
+            snapshot,
+            enqueue,
+            settings,
+            cancel,
+            retry,
+            remove_failed,
+            playlist,
+            open_item,
+            download_tools,
+            install_download_tools,
+            homebrew_website
         ])
         .build(tauri::generate_context!())
         .expect("Unable to start TubeDrawer");

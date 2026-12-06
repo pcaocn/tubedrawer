@@ -2,9 +2,13 @@ use crate::queue::{Job, Queue, Result, message};
 use serde::Deserialize;
 use std::{
     io::{BufRead, BufReader},
+    os::unix::process::CommandExt,
     path::PathBuf,
     process::{Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
 };
 
@@ -12,6 +16,7 @@ use std::{
 pub struct Runtime {
     pub queue: Arc<Mutex<Queue>>,
     worker: PathBuf,
+    tools_ready: Arc<AtomicBool>,
     changed: Arc<dyn Fn() + Send + Sync>,
 }
 #[derive(Deserialize)]
@@ -44,13 +49,22 @@ impl Runtime {
         Self {
             queue: Arc::new(Mutex::new(q)),
             worker,
+            tools_ready: Arc::new(AtomicBool::new(true)),
             changed: Arc::new(changed),
         }
     }
     pub fn notify(&self) {
         (self.changed)();
     }
+    pub fn set_tools_ready(&self, ready: bool) {
+        self.tools_ready.store(ready, Ordering::Release);
+        self.pump();
+    }
     pub fn pump(&self) {
+        if !self.tools_ready.load(Ordering::Acquire) {
+            self.notify();
+            return;
+        }
         let mut q = self.queue.lock().unwrap();
         while let Some(i) = q.next() {
             let job = q.jobs[i].clone();
@@ -74,7 +88,7 @@ impl Runtime {
             return Ok(());
         }
         if let Some(child) = q.children.get_mut(id) {
-            let _ = child.kill();
+            stop_worker(child);
         }
         q.jobs[i].stage = "Canceled".into();
         q.save(i)?;
@@ -112,7 +126,7 @@ impl Runtime {
         let mut q = self.queue.lock().unwrap();
         q.running.remove(&job.id);
         if let Some(mut child) = q.children.remove(&job.id) {
-            let _ = child.kill();
+            stop_worker(&mut child);
             let _ = child.wait();
         }
         let i = q.index(&job.id).unwrap();
@@ -153,7 +167,8 @@ impl Runtime {
             q.save(i)?;
             let _ = dir.keep();
             let mut child = Command::new(&self.worker)
-                .args(["download", &job.video, &job.quality])
+                .process_group(0)
+                .args(["--worker", "download", &job.video, &job.quality])
                 .arg(&work)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -236,7 +251,7 @@ impl Runtime {
             return Err("Invalid playlist ID".into());
         }
         let result = Command::new(&self.worker)
-            .args(["playlist", id])
+            .args(["--worker", "playlist", id])
             .stdin(Stdio::null())
             .output()
             .map_err(message)?;
@@ -254,7 +269,18 @@ impl Runtime {
         let mut q = self.queue.lock().unwrap();
         q.stopping = true;
         for child in q.children.values_mut() {
-            let _ = child.kill();
+            stop_worker(child);
         }
+    }
+}
+
+fn stop_worker(child: &mut std::process::Child) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
+    // Each worker owns a process group, including yt-dlp, Deno and FFmpeg.
+    // The child is still unreaped here, so its group ID cannot be reused.
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
     }
 }

@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "io.github.pcaocn.tubedrawer",
   "build": {
-    "beforeDevCommand": "npm run prepare:dev",
+    "beforeDevCommand": "npm run ui:dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run prepare:release",
+    "beforeBuildCommand": "npm run build:ui",
     "frontendDist": "../dist"
   },
   "app": {
@@ -30,9 +30,6 @@
     "targets": [
       "app",
       "dmg"
-    ],
-    "externalBin": [
-      "binaries/tubedrawer-worker"
     ],
     "icon": [
       "icons/icon.png",

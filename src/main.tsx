@@ -12,7 +12,7 @@ import { PlaylistSheet } from "./PlaylistSheet";
 import {
   qualities,
   byteSize,
-  verificationRejected,
+  jobError,
   type Job,
   type Settings,
   type Snapshot,
@@ -21,7 +21,11 @@ import {
 } from "./types";
 import "./style.css";
 
+interface ToolStatus { brew: boolean; missing: string[] }
+
 function App() {
+  const [tools, setTools] = useState<ToolStatus>();
+  const [installing, setInstalling] = useState(false);
   const [snap, setSnap] = useState<Snapshot>(),
     [view, setView] = useState<"Downloads" | "Completed">("Downloads");
   const [prefs, setPrefs] = useState(false),
@@ -32,6 +36,27 @@ function App() {
   const [error, setError] = useState(""),
     [drag, setDrag] = useState(false);
   const report = (e: unknown) => setError(String(e));
+  const refreshTools = useCallback(async () => {
+    const status = await invoke<ToolStatus>("download_tools");
+    setTools(status);
+  }, []);
+  useEffect(() => {
+    const check = () => { void refreshTools().catch(report); };
+    check();
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [refreshTools]);
+  async function installTools() {
+    setInstalling(true);
+    setError("");
+    try {
+      setTools(await invoke<ToolStatus>("install_download_tools"));
+    } catch (e) {
+      report(e);
+    } finally {
+      setInstalling(false);
+    }
+  }
   const call = (cmd: string, args?: Record<string, unknown>) => {
     void invoke(cmd, args).catch(report);
   };
@@ -81,6 +106,7 @@ function App() {
   };
   const intake = useCallback(
     async (text: string) => {
+      await refreshTools();
       const sources = text.split(/\s+/).filter((t) => t && !t.startsWith("#"));
       if (!sources.length) {
         setError("Copy a YouTube video or playlist link first.");
@@ -106,7 +132,7 @@ function App() {
       if (playlists.length) setLists((l) => [...l, ...playlists]);
       if (videos.length) await invoke("enqueue", { videos, quality });
     },
-    [quality],
+    [quality, refreshTools],
   );
   useEffect(() => {
     const pasted = (e: ClipboardEvent) => {
@@ -279,6 +305,20 @@ function App() {
             </button>
           </div>
         </header>
+        {!!tools?.missing.length && (
+          <section className="tool-setup" aria-label="Download tools">
+            <b>{installing ? "Installing download tools…" : "Download tools needed"}</b>
+            <p>{tools.brew
+              ? <><code>brew install {tools.missing.join(" ")}</code></>
+              : "Install Homebrew, then check again to set up the download tools."}</p>
+            <button className="primary" disabled={installing} onClick={() => tools.brew
+              ? void installTools()
+              : call("homebrew_website")}>
+              {tools.brew ? "Install with Homebrew" : "Get Homebrew"}
+            </button>
+            <button disabled={installing} onClick={() => void refreshTools().catch(report)}>Check again</button>
+          </section>
+        )}
         {error && (
           <div role="alert" className="error">
             {error}
@@ -344,6 +384,13 @@ function App() {
         <Sheet title="Settings" close={() => setPrefs(false)}>
           <div className="pref-row">
             <div>
+              <b>Download engine</b>
+              <small>{tools ? (tools.missing.length ? "Setup required" : "yt-dlp is ready") : "Checking…"}</small>
+            </div>
+            <button onClick={() => { setPrefs(false); void refreshTools().catch(report); }}>Check tools</button>
+          </div>
+          <div className="pref-row">
+            <div>
               <b>Download folder</b>
               <small>{snap.settings.folder}</small>
             </div>
@@ -375,7 +422,7 @@ function App() {
           </div>
         </Sheet>
       )}
-      {lists[0] && !prefs && (
+      {lists[0] && tools?.missing.length === 0 && !prefs && (
         <PlaylistSheet
           key={lists[0].id}
           id={lists[0].id}
@@ -418,7 +465,7 @@ function Row({
   const percent = j.total
     ? Math.min(100, Math.floor((100 * j.bytes) / j.total))
     : null;
-  const rejected = verificationRejected(j);
+  const error = jobError(j);
   const label = complete ? "Reveal in Finder" : stopped ? "Retry" : "Cancel";
   return (
     <article
@@ -451,10 +498,8 @@ function Row({
         </small>
         {down && <progress max="100" value={percent ?? undefined} />}
         {!complete && (
-          <span className={j.error ? "status failed" : "status"}>
-            {(rejected
-              ? "YouTube declined verification for this download."
-              : j.error) ||
+          <span className={error ? "status failed" : "status"}>
+            {error ||
               (down
                 ? [
                     percent === null ? byteSize(j.bytes) : percent + "%",
@@ -469,25 +514,19 @@ function Row({
           </span>
         )}
       </div>
-      {rejected ? (
-        <button onClick={() => call("open_video", { id: j.id })}>
-          Open on YouTube
-        </button>
-      ) : (
-        <button
-          className="icon"
-          title={label}
-          aria-label={label + " " + j.title}
-          onClick={() =>
-            call(
-              complete ? "open_item" : stopped ? "retry" : "cancel",
-              complete ? { id: j.id, reveal: true } : { id: j.id },
-            )
-          }
-        >
-          <Icon name={complete ? "folder" : stopped ? "retry" : "cancel"} />
-        </button>
-      )}
+      <button
+        className="icon"
+        title={label}
+        aria-label={label + " " + j.title}
+        onClick={() =>
+          call(
+            complete ? "open_item" : stopped ? "retry" : "cancel",
+            complete ? { id: j.id, reveal: true } : { id: j.id },
+          )
+        }
+      >
+        <Icon name={complete ? "folder" : stopped ? "retry" : "cancel"} />
+      </button>
       {j.stage === "Failed" && (
         <button
           className="icon"

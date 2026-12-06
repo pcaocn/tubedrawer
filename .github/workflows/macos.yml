@@ -17,16 +17,18 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npm run prepare:release
+      - run: brew install yt-dlp ffmpeg
+      - run: npm run build:ui
       - run: cargo test --release --target aarch64-apple-darwin --locked --manifest-path src-tauri/Cargo.toml
+      - run: cargo test --release --target aarch64-apple-darwin --locked --manifest-path src-tauri/Cargo.toml installed_yt_dlp_merges_separate_tracks -- --ignored
       - run: npm exec -- tauri build --target aarch64-apple-darwin --bundles app -- --locked
-      - name: Check packaged app and embedded worker
+      - name: Check packaged app and worker entry point
         run: |
           app=src-tauri/target/aarch64-apple-darwin/release/bundle/macos/TubeDrawer.app
           main=$(/usr/libexec/PlistBuddy -c "Print CFBundleExecutable" "$app/Contents/Info.plist")
           lipo "$app/Contents/MacOS/$main" -verify_arch arm64
-          lipo "$app/Contents/MacOS/tubedrawer-worker" -verify_arch arm64
-          "$app/Contents/MacOS/tubedrawer-worker" --self-test "$PWD/tests/fixtures"
+          if "$app/Contents/MacOS/$main" --worker invalid > worker-error.json; then exit 1; fi
+          jq -e '.kind == "error" and .message == "Invalid download worker arguments"' worker-error.json
       - name: Archive the verified development app
         run: ditto -c -k --sequesterRsrc --keepParent src-tauri/target/aarch64-apple-darwin/release/bundle/macos/TubeDrawer.app TubeDrawer-arm64.zip
       - uses: actions/upload-artifact@v7.0.2
