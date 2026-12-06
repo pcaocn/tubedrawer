@@ -4,18 +4,16 @@ import { Sheet } from "./Sheet";
 import { qualities, type Playlist, type Quality } from "./types";
 export function PlaylistSheet({
   id,
-  initial,
   onClose,
   onDownload,
 }: {
   id: string;
-  initial: Quality;
   onClose: () => void;
   onDownload: (ids: string[], quality: Quality) => Promise<void>;
 }) {
   const [data, setData] = useState<Playlist>(),
     [selected, setSelected] = useState<Set<number>>(new Set()),
-    [quality, setQuality] = useState(initial);
+    [quality, setQuality] = useState<Quality>("best");
   const [error, setError] = useState(""),
     [attempt, setAttempt] = useState(0),
     [busy, setBusy] = useState(false);

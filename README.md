@@ -10,9 +10,9 @@ TubeDrawer looks for executable tools in the Apple Silicon Homebrew location and
 
 Paste or drop a YouTube link. A playlist opens a checklist. All available videos start selected, and one quality choice applies to the whole batch. A single video enters the queue immediately. New downloads default to the highest available quality and save to `~/Downloads`. Settings controls the destination and the number of simultaneous jobs, initially two. Appearance follows the system until you choose Light or Dark.
 
-The app downloads on-demand video and audio and requests MP4 stream copying. The source codecs determine playback compatibility. A job completes after FFprobe confirms audio, video and duration and the app publishes the file. Failed jobs show the downloader error and offer Retry and Remove. The Terminal opens along the bottom of the window and shows live yt-dlp progress, warnings, and errors tagged by video or playlist ID. Copy output copies the latest 500 lines from this app session.
+The app downloads on-demand video and audio and requests MP4 stream copying. The source codecs determine playback compatibility. A job completes after FFprobe confirms audio, video and duration and the app publishes the file. Each row shows the selected resolution and the current track’s transfer progress. Finished downloads move to Completed. Removing a history entry keeps the saved file. Failed jobs show the downloader error and offer Retry and Remove. Click Terminal at the bottom of the window to expand it and see live yt-dlp progress, warnings, and errors tagged by video or playlist ID. Copy output copies the latest 500 lines from this app session.
 
-![The Terminal open across the bottom of the Downloads window](docs/design/terminal.png)
+Closing the window or pressing ⌘Q quits TubeDrawer. During an active download, choose Keep Downloading or Quit. Interrupted jobs can be retried on relaunch.
 
 ## Build
 

@@ -4,7 +4,6 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     io::{BufRead, BufReader},
     path::Path,
     process::{Command, Stdio},
@@ -93,8 +92,8 @@ fn selector(quality: &str) -> String {
     )
 }
 fn configure(cmd: &mut Command, quality: &str, dir: &Path) {
-    let metadata = r#"before_dl:TD {"event":"metadata","title":%(title)j,"author":%(channel,uploader)j,"width":%(width)j,"height":%(height)j,"duration":%(duration)j,"size":%(filesize,filesize_approx)j}"#;
-    let progress = r#"download:TD {"event":"progress","stream":%(info.format_id)j,"bytes":%(progress.downloaded_bytes)j,"display":%(progress._default_template)j}"#;
+    let metadata = r#"before_dl:TD {"event":"metadata","title":%(title)j,"author":%(channel,uploader)j,"width":%(width)j,"height":%(height)j,"duration":%(duration)j}"#;
+    let progress = r#"download:TD {"event":"progress","video":%(info.vcodec)j,"audio":%(info.acodec)j,"status":%(progress.status)j,"total":%(progress.total_bytes)j,"estimate":%(progress.total_bytes_estimate)j,"bytes":%(progress.downloaded_bytes)j,"display":%(progress._default_template)j}"#;
     cmd.current_dir(dir)
         .args([
             "--no-simulate",
@@ -206,10 +205,25 @@ fn read_output(cmd: &mut Command, mut stdout: impl FnMut(&str) -> Result<()>) ->
     Ok(())
 }
 
+// yt-dlp reports transfer bytes separately for each selected format. Its live HLS
+// estimate can change as fragments arrive. Keep numerator and denominator on the same track.
+fn track_progress(event: &Value) -> Option<Value> {
+    let bytes = event["bytes"].as_u64()?;
+    let total = ["total", "estimate"].into_iter()
+        .filter_map(|field| event[field].as_u64())
+        .find(|size| *size > 0).unwrap_or(0);
+    let track = if event["video"] == "none" {
+        "Audio"
+    } else if event["audio"] == "none" {
+        "Video"
+    } else {
+        "Media"
+    };
+    Some(json!({"kind":"progress","bytes":bytes,"total":total,"track":track,"finished":event["status"] == "finished"}))
+}
+
 fn capture(cmd: &mut Command, dir: &Path) -> Result<()> {
     let mut duration = None;
-    let mut total = 0;
-    let mut bytes_by_track = HashMap::new();
     let mut saved = false;
     read_output(cmd, |line| {
         let Some(data) = line.strip_prefix("TD ") else {
@@ -219,26 +233,21 @@ fn capture(cmd: &mut Command, dir: &Path) -> Result<()> {
         let e: Value = serde_json::from_str(data).map_err(message)?;
         match e["event"].as_str() {
             Some("metadata") => {
-                total = e["size"].as_u64().unwrap_or(0);
                 duration = e["duration"].as_f64();
                 let resolution = e["height"]
                     .as_u64()
                     .unwrap_or(0)
                     .min(e["width"].as_u64().unwrap_or(u64::MAX));
                 emit(
-                    json!({"kind":"metadata","author":e["author"].as_str().unwrap_or(""),"title":e["title"].as_str().unwrap_or("YouTube video"),"resolution":resolution,"extension":"mp4","total":total}),
+                    json!({"kind":"metadata","author":e["author"].as_str().unwrap_or(""),"title":e["title"].as_str().unwrap_or("YouTube video"),"resolution":resolution,"extension":"mp4","total":0}),
                 );
             }
             Some("progress") => {
                 if let Some(display) = e["display"].as_str() {
                     log(&format!("[download] {display}"));
                 }
-                if let Some(n) = e["bytes"].as_u64() {
-                    bytes_by_track.insert(e["stream"].as_str().unwrap_or("").to_owned(), n);
-                    let bytes = bytes_by_track.values().sum::<u64>();
-                    emit(
-                        json!({"kind":"progress","bytes":bytes,"total":if total>0{total.max(bytes)}else{0}}),
-                    );
+                if let Some(update) = track_progress(&e) {
+                    emit(update);
                 }
             }
             Some("merge") => emit(json!({"kind":"stage","stage":"Merging"})),
@@ -285,6 +294,19 @@ pub fn run(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fragment_estimates_and_audio_bytes_belong_to_the_current_track() {
+        let video = track_progress(&json!({"bytes":100, "estimate":1000, "audio":"none", "status":"downloading"})).unwrap();
+        assert_eq!(video, json!({"kind":"progress","bytes":100,"total":1000,"track":"Video","finished":false}));
+        let audio = track_progress(&json!({"bytes":10, "total":200, "estimate":120, "video":"none"})).unwrap();
+        assert_eq!(audio["total"], 200);
+        assert_eq!(audio["bytes"], 10);
+        assert_eq!(audio["track"], "Audio");
+        assert_eq!(track_progress(&json!({"bytes":30})).unwrap()["total"], 0);
+        assert_eq!(track_progress(&json!({"bytes":30,"status":"finished"})).unwrap()["finished"], true);
+    }
+
     #[test]
     #[ignore = "requires yt-dlp, ffmpeg and ffprobe"]
     fn installed_yt_dlp_merges_separate_tracks() {

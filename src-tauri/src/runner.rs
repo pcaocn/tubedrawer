@@ -35,6 +35,10 @@ enum Update {
         total: u64,
     },
     Progress {
+        #[serde(default)]
+        track: String,
+        #[serde(default)]
+        finished: bool,
         bytes: u64,
         total: u64,
     },
@@ -119,6 +123,9 @@ impl Runtime {
         job.stage = "Queued".into();
         job.bytes = 0;
         job.total = 0;
+        job.track.clear();
+        job.track_done = false;
+        job.resolution = 0;
         job.error = None;
         job.error_code = None;
         job.file = None;
@@ -139,7 +146,10 @@ impl Runtime {
         }
         let i = q.index(&job.id).unwrap();
         if let Err(e) = result {
-            if q.jobs[i].stage != "Canceled" && q.jobs[i].stage != "Completed" {
+            if q.stopping && q.jobs[i].busy() {
+                q.jobs[i].stage = "Interrupted".into();
+                q.jobs[i].error = None;
+            } else if q.jobs[i].stage != "Canceled" && q.jobs[i].stage != "Completed" {
                 q.jobs[i].stage = "Failed".into();
                 self.output.push(&job.video, &format!("[TubeDrawer] {e}"));
                 q.jobs[i].error = Some(e);
@@ -218,7 +228,9 @@ impl Runtime {
                     j.total = total;
                     j.stage = "Downloading".into();
                 }
-                Update::Progress { bytes, total } => {
+                Update::Progress { bytes, total, track, finished } => {
+                    j.track = track;
+                    j.track_done = finished;
                     j.bytes = bytes;
                     j.total = total;
                     persist = false;
@@ -264,15 +276,25 @@ impl Runtime {
         {
             return Err("Invalid playlist ID".into());
         }
-        let mut child = Command::new(&self.worker)
-            .args(["--worker", "playlist", id])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(message)?;
+        let key = format!("playlist-{}", uuid::Uuid::new_v4());
+        let stdout = {
+            let mut q = self.queue.lock().unwrap();
+            if q.stopping {
+                return Err("TubeDrawer is quitting".into());
+            }
+            let mut child = Command::new(&self.worker)
+                .process_group(0)
+                .args(["--worker", "playlist", id])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .spawn().map_err(message)?;
+            let stdout = child.stdout.take().unwrap();
+            q.children.insert(key.clone(), child);
+            stdout
+        };
         let mut payload = None;
         let read = (|| -> Result<()> {
-            for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+            for line in BufReader::new(stdout).lines() {
                 let event: serde_json::Value =
                     serde_json::from_str(&line.map_err(message)?).map_err(message)?;
                 match event["kind"].as_str() {
@@ -285,8 +307,9 @@ impl Runtime {
             }
             Ok(())
         })();
+        let mut child = self.queue.lock().unwrap().children.remove(&key).unwrap();
         if read.is_err() {
-            let _ = child.kill();
+            stop_worker(&mut child);
         }
         let status = child.wait().map_err(message)?;
         read?;
@@ -298,6 +321,14 @@ impl Runtime {
                 .into());
         }
         Ok(payload)
+    }
+    pub fn prepare_idle_quit(&self) -> bool {
+        let mut q = self.queue.lock().unwrap();
+        if !q.stopping && q.jobs.iter().any(Job::busy) {
+            return false;
+        }
+        q.stopping = true;
+        true
     }
     pub fn shutdown(&self) {
         let mut q = self.queue.lock().unwrap();

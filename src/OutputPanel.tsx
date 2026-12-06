@@ -10,7 +10,7 @@ interface OutputLine {
 }
 
 export function OutputPanel() {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [lines, setLines] = useState<OutputLine[]>([]);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);

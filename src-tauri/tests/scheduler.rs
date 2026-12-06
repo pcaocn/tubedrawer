@@ -35,6 +35,8 @@ fn cancellation_releases_one_slot_and_retry_publishes_once() {
         q.jobs.iter().filter(|j| j.stage == "Downloading").count() == 2
     });
     assert_eq!(runtime.queue.lock().unwrap().jobs[2].stage, "Queued");
+    assert!(!runtime.prepare_idle_quit());
+    assert!(!runtime.queue.lock().unwrap().stopping);
     runtime.cancel(&first).unwrap();
     until(|| runtime.queue.lock().unwrap().jobs[2].stage == "Downloading");
     runtime.retry(&first).unwrap();
@@ -51,6 +53,7 @@ fn cancellation_releases_one_slot_and_retry_publishes_once() {
             .all(|j| j.stage == "Completed")
     });
     until(|| runtime.queue.lock().unwrap().running.is_empty());
+    assert!(runtime.prepare_idle_quit());
     let q = runtime.queue.lock().unwrap();
     for job in &q.jobs {
         assert_eq!(

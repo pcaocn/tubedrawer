@@ -1,5 +1,6 @@
 use serde::Serialize;
-use std::process::Command;
+use std::{process::Command, sync::{Arc, atomic::{AtomicBool, Ordering}}};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri::{
     Emitter, Manager, State,
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
@@ -44,8 +45,8 @@ fn cancel(runtime: State<Runtime>, id: String) -> Result<()> {
     runtime.cancel(&id)
 }
 #[tauri::command]
-fn remove_failed(runtime: State<Runtime>, id: String) -> Result<()> {
-    runtime.queue.lock().unwrap().remove_failed(&id)?;
+fn remove_record(runtime: State<Runtime>, id: String) -> Result<()> {
+    runtime.queue.lock().unwrap().remove_record(&id)?;
     runtime.notify();
     Ok(())
 }
@@ -118,6 +119,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .menu(|app| {
             let prefs = MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
+            let quit = MenuItem::with_id(app, "quit", "Quit TubeDrawer", true, Some("CmdOrCtrl+Q"))?;
             let application = Submenu::with_items(
                 app,
                 "TubeDrawer",
@@ -125,7 +127,7 @@ pub fn run() {
                 &[
                     &prefs,
                     &PredefinedMenuItem::separator(app)?,
-                    &PredefinedMenuItem::quit(app, None)?,
+                    &quit,
                 ],
             )?;
             let edit = Submenu::with_items(
@@ -141,7 +143,9 @@ pub fn run() {
             Menu::with_items(app, &[&application, &edit])
         })
         .on_menu_event(|app, event| {
-            if event.id().as_ref() == "settings" {
+            if event.id().as_ref() == "quit" {
+                app.exit(0);
+            } else if event.id().as_ref() == "settings" {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.show();
                     let _ = w.set_focus();
@@ -152,7 +156,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                window.app_handle().exit(0);
             }
         })
         .setup(|app| {
@@ -172,7 +176,7 @@ pub fn run() {
             settings,
             cancel,
             retry,
-            remove_failed,
+            remove_record,
             playlist,
             open_item,
             download_tools,
@@ -181,14 +185,42 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("Unable to start TubeDrawer");
-    app.run(|handle, event| match event {
+    let prompt_open = Arc::new(AtomicBool::new(false));
+    app.run(move |handle, event| match event {
         tauri::RunEvent::Reopen { .. } => {
             if let Some(w) = handle.get_webview_window("main") {
                 let _ = w.show();
                 let _ = w.set_focus();
             }
         }
-        tauri::RunEvent::ExitRequested { .. } => handle.state::<Runtime>().shutdown(),
+        tauri::RunEvent::ExitRequested { api, .. } => {
+            let runtime = handle.state::<Runtime>();
+            if runtime.prepare_idle_quit() {
+                runtime.shutdown();
+                return;
+            }
+            api.prevent_exit();
+            if prompt_open.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            let pending = prompt_open.clone();
+            let app = handle.clone();
+            let mut dialog = handle.dialog()
+                .message("Quitting will interrupt active downloads. You can retry them the next time you open TubeDrawer.")
+                .title("Quit TubeDrawer?")
+                .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Keep Downloading".into()));
+            if let Some(window) = handle.get_webview_window("main") {
+                dialog = dialog.parent(&window);
+            }
+            dialog.show(move |quit| {
+                if quit {
+                    app.state::<Runtime>().shutdown();
+                    app.exit(0);
+                } else {
+                    pending.store(false, Ordering::Release);
+                }
+            });
+        }
         _ => {}
     });
 }

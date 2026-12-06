@@ -11,14 +11,12 @@ import { Sheet } from "./Sheet";
 import { OutputPanel } from "./OutputPanel";
 import { PlaylistSheet } from "./PlaylistSheet";
 import {
-  qualities,
   byteSize,
   jobError,
   type Job,
   type Settings,
   type Snapshot,
   type Appearance,
-  type Quality,
 } from "./types";
 import "./style.css";
 
@@ -32,8 +30,7 @@ function App() {
   const [prefs, setPrefs] = useState(false),
     [themeMenu, setThemeMenu] = useState(false),
     [query, setQuery] = useState("");
-  const [quality, setQuality] = useState<Quality>("best"),
-    [lists, setLists] = useState<{ id: string; quality: Quality }[]>([]);
+  const [lists, setLists] = useState<string[]>([]);
   const [error, setError] = useState(""),
     [drag, setDrag] = useState(false);
   const report = (e: unknown) => setError(String(e));
@@ -114,26 +111,25 @@ function App() {
         return;
       }
       const videos: string[] = [],
-        playlists: { id: string; quality: Quality }[] = [],
+        playlists: string[] = [],
         invalid: string[] = [];
       for (const link of sources) {
         try {
           const item = parseLink(link);
           if (item.kind === "video") videos.push(item.id);
-          else playlists.push({ id: item.id, quality });
+          else playlists.push(item.id);
         } catch {
           invalid.push(link);
         }
       }
-      setQuality("best");
       setView("Downloads");
       setError(
         invalid.length ? "Unrecognized link: " + invalid.join(", ") : "",
       );
       if (playlists.length) setLists((l) => [...l, ...playlists]);
-      if (videos.length) await invoke("enqueue", { videos, quality });
+      if (videos.length) await invoke("enqueue", { videos, quality: "best" });
     },
-    [quality, refreshTools],
+    [refreshTools],
   );
   useEffect(() => {
     const pasted = (e: ClipboardEvent) => {
@@ -154,7 +150,9 @@ function App() {
   }, [intake]);
   const all = snap?.jobs ?? [],
     done = all.filter((j) => j.stage === "Completed").reverse();
-  const today = new Date().toDateString();
+  const activeResolutions = [...new Set(all
+    .filter(j => ["Downloading", "Merging", "Validating", "Publishing"].includes(j.stage) && j.resolution > 0)
+    .map(j => j.resolution))].sort((a, b) => b - a);
   const groups =
     view === "Downloads"
       ? [
@@ -174,13 +172,6 @@ function App() {
                 ["Failed", "Canceled", "Interrupted"].includes(j.stage),
               )
               .reverse(),
-          },
-          {
-            name: "Completed today",
-            jobs: done.filter(
-              (j) =>
-                new Date((j.finished ?? 0) * 1000).toDateString() === today,
-            ),
           },
         ]
       : [
@@ -253,6 +244,11 @@ function App() {
       <main>
         <header>
           <h1>{view}</h1>
+          {view === "Downloads" && activeResolutions.length > 0 && (
+            <small title="Active download resolution">
+              {activeResolutions.map(height => height + "p").join(" / ")}
+            </small>
+          )}
           <div className="actions">
             <div className="appearance">
               <button
@@ -267,6 +263,7 @@ function App() {
                 aria-expanded={themeMenu}
                 onClick={() => setThemeMenu(!themeMenu)}
               >
+                {appearance[0].toUpperCase() + appearance.slice(1)}
                 <Icon name="down" size={12} />
               </button>
               {themeMenu && (
@@ -286,17 +283,6 @@ function App() {
                 </div>
               )}
             </div>
-            <select
-              aria-label="Quality for next paste"
-              value={quality}
-              onChange={(e) => setQuality(e.target.value as Quality)}
-            >
-              {Object.entries(qualities).map(([v, t]) => (
-                <option key={v} value={v}>
-                  {t}
-                </option>
-              ))}
-            </select>
             <button
               className="primary"
               onClick={() => void readText().then(intake).catch(report)}
@@ -426,9 +412,8 @@ function App() {
       )}
       {lists[0] && tools?.missing.length === 0 && !prefs && (
         <PlaylistSheet
-          key={lists[0].id}
-          id={lists[0].id}
-          initial={lists[0].quality}
+          key={lists[0]}
+          id={lists[0]}
           onClose={() => setLists((p) => p.slice(1))}
           onDownload={(videos, quality) =>
             invoke("enqueue", { videos, quality })
@@ -449,23 +434,23 @@ function Row({
   const complete = j.stage === "Completed",
     stopped = ["Failed", "Interrupted", "Canceled"].includes(j.stage),
     down = j.stage === "Downloading";
-  const sample = useRef({ bytes: j.bytes, time: Date.now(), speed: 0 });
+  const sample = useRef({ bytes: j.bytes, time: Date.now(), track: j.track });
   const [speed, setSpeed] = useState(0);
   useEffect(() => {
     const s = sample.current,
       now = Date.now(),
       elapsed = now - s.time;
-    if (!down || j.bytes < s.bytes) {
-      sample.current = { bytes: j.bytes, time: now, speed: 0 };
+    if (!down || j.track !== s.track || j.bytes < s.bytes) {
+      sample.current = { bytes: j.bytes, time: now, track: j.track };
       setSpeed(0);
     } else if (elapsed > 600) {
       const rate = ((j.bytes - s.bytes) * 1000) / elapsed;
-      sample.current = { bytes: j.bytes, time: now, speed: rate };
+      sample.current = { bytes: j.bytes, time: now, track: j.track };
       setSpeed(rate);
     }
-  }, [j.bytes, down]);
-  const percent = j.total
-    ? Math.min(100, Math.floor((100 * j.bytes) / j.total))
+  }, [j.bytes, j.track, down]);
+  const percent = j.total > j.bytes
+    ? Math.floor((100 * j.bytes) / j.total)
     : null;
   const error = jobError(j);
   const label = complete ? "Reveal in Finder" : stopped ? "Retry" : "Cancel";
@@ -498,15 +483,16 @@ function Row({
             .filter(Boolean)
             .join(" · ")}
         </small>
-        {down && <progress max="100" value={percent ?? undefined} />}
+        {down && !j.track_done && <progress max="100" value={percent ?? undefined} />}
         {!complete && (
           <span className={error ? "status failed" : "status"}>
             {error ||
               (down
                 ? [
-                    percent === null ? byteSize(j.bytes) : percent + "%",
-                    speed > 0 ? byteSize(speed) + "/s" : "",
-                    speed > 0 && j.total > j.bytes
+                    j.track,
+                    j.track_done ? "Downloaded" : percent === null ? byteSize(j.bytes) : percent + "%",
+                    !j.track_done && speed > 0 ? byteSize(speed) + "/s" : "",
+                    !j.track_done && speed > 0 && j.total > j.bytes
                       ? Math.ceil((j.total - j.bytes) / speed) + "s left"
                       : "",
                   ]
@@ -529,12 +515,12 @@ function Row({
       >
         <Icon name={complete ? "folder" : stopped ? "retry" : "cancel"} />
       </button>
-      {j.stage === "Failed" && (
+      {(complete || j.stage === "Failed") && (
         <button
           className="icon"
-          title="Remove from queue"
-          aria-label={`Remove ${j.title} from queue`}
-          onClick={() => call("remove_failed", { id: j.id })}
+          title={complete ? "Remove from history (keeps the file)" : "Remove from queue"}
+          aria-label={`Remove ${j.title} from ${complete ? "history" : "queue"}`}
+          onClick={() => call("remove_record", { id: j.id })}
         >
           <Icon name="trash" />
         </button>

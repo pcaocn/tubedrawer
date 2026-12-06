@@ -19,6 +19,8 @@ export interface Job {
   extension: string;
   bytes: number;
   total: number;
+  track: string;
+  track_done: boolean;
   created: number;
   finished: number | null;
 }

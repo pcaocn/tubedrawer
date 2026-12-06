@@ -38,6 +38,10 @@ pub struct Job {
     pub extension: String,
     pub bytes: u64,
     pub total: u64,
+    #[serde(default)]
+    pub track: String,
+    #[serde(default)]
+    pub track_done: bool,
     pub created: i64,
     pub finished: Option<i64>,
     pub work: Option<PathBuf>,
@@ -216,6 +220,8 @@ impl Queue {
                 extension: String::new(),
                 bytes: 0,
                 total: 0,
+                track: String::new(),
+                track_done: false,
                 created: now(),
                 finished: None,
                 work: None,
@@ -231,12 +237,12 @@ impl Queue {
         self.jobs.extend(added);
         Ok(())
     }
-    pub fn remove_failed(&mut self, id: &str) -> Result<()> {
+    pub fn remove_record(&mut self, id: &str) -> Result<()> {
         let Some(i) = self.jobs.iter().position(|job| job.id == id) else {
             return Ok(());
         };
-        if self.jobs[i].stage != "Failed" || self.running.contains(id) {
-            return Err("Only failed downloads can be removed".into());
+        if !matches!(self.jobs[i].stage.as_str(), "Completed" | "Failed") || self.running.contains(id) {
+            return Err("Only finished or failed downloads can be removed".into());
         }
         self.db
             .execute("DELETE FROM jobs WHERE id = ?1", [id])

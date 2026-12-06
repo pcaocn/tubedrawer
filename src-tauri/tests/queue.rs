@@ -8,6 +8,7 @@ fn queue_settings_and_destination_snapshots_survive_relaunch() {
     let folder = root.path().join("Downloads");
     let mut q = Queue::open(root.path(), folder.clone()).unwrap();
     assert_eq!(q.settings.limit, 2);
+    assert_eq!(q.settings.appearance, "system");
     let ids = (0..5).map(|n| format!("AAAAAAAAAA{n}")).collect::<Vec<_>>();
     q.enqueue(ids.clone(), "best".into()).unwrap();
     q.enqueue(ids.clone(), "best".into()).unwrap();
@@ -69,9 +70,14 @@ fn publish_preserves_existing_files_and_recovers_after_link_creation() {
     q.jobs[0].stage = "Publishing".into();
     q.save(0).unwrap();
     drop(q);
-    let q = Queue::open(root.path(), dest).unwrap();
+    let mut q = Queue::open(root.path(), dest.clone()).unwrap();
     assert_eq!(q.jobs[0].stage, "Completed");
     assert!(!work.exists());
+    let id = q.jobs[0].id.clone();
+    q.remove_record(&id).unwrap();
+    drop(q);
+    assert!(Queue::open(root.path(), dest.clone()).unwrap().jobs.is_empty());
+    assert_eq!(fs::read_to_string(dest.join("film (2).mp4")).unwrap(), "new");
 }
 
 #[test]
@@ -86,12 +92,12 @@ fn removing_a_failed_job_persists_and_leaves_other_jobs_and_files_intact() {
         .unwrap();
     let failed = q.jobs[0].id.clone();
     let queued = q.jobs[1].id.clone();
-    assert!(q.remove_failed(&queued).is_err());
+    assert!(q.remove_record(&queued).is_err());
     q.jobs[0].stage = "Failed".into();
     q.jobs[0].file = Some(existing.clone());
     q.save(0).unwrap();
-    q.remove_failed(&failed).unwrap();
-    q.remove_failed(&failed).unwrap();
+    q.remove_record(&failed).unwrap();
+    q.remove_record(&failed).unwrap();
     assert_eq!(q.jobs.len(), 1);
     drop(q);
     let q = Queue::open(root.path(), folder).unwrap();
