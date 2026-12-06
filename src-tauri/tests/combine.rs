@@ -79,9 +79,10 @@ fn combines_in_order_without_reencoding_or_overwriting() {
     let inputs = [&b, &a].map(|p| Source {
         path: p.to_owned(),
         inode: None,
+        video: String::new(),
     });
     let original = fs::read(&a).unwrap();
-    export(&inputs, &out, || false).unwrap();
+    export(&inputs, &out, false, || false).unwrap();
     for track in ["v", "a"] {
         let mut expected = packets(&b, track);
         let second = packets(&a, track);
@@ -89,8 +90,8 @@ fn combines_in_order_without_reencoding_or_overwriting() {
         expected.extend(second);
         assert_eq!(packets(&out, track), expected);
     }
-    assert!(export(&inputs, &a, || false).is_err());
-    assert!(export(&inputs, &out, || false).is_err());
+    assert!(export(&inputs, &a, false, || false).is_err());
+    assert!(export(&inputs, &out, false, || false).is_err());
     assert_eq!(fs::read(&a).unwrap(), original);
 
     let other = root.path().join("incompatible.mp4");
@@ -100,19 +101,21 @@ fn combines_in_order_without_reencoding_or_overwriting() {
         Source {
             path: a,
             inode: None,
+            video: String::new(),
         },
         Source {
             path: other,
             inode: None,
+            video: String::new(),
         },
     ];
     assert!(
-        export(&mismatch, &rejected, || false)
+        export(&mismatch, &rejected, false, || false)
             .unwrap_err()
-            .contains("different stream")
+            .contains("width 96 vs 128")
     );
     assert!(!rejected.exists());
-    assert!(export(&inputs, &rejected, || true).is_err());
+    assert!(export(&inputs, &rejected, false, || true).is_err());
     assert!(!rejected.exists());
     assert!(
         fs::read_dir(root.path())

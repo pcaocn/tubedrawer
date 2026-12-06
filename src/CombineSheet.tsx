@@ -10,6 +10,7 @@ export function CombineSheet({ jobs, folder, close }: {
   close: () => void;
 }) {
   const [order, setOrder] = useState<string[]>([]);
+  const [fetchMatching, setFetchMatching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -32,7 +33,7 @@ export function CombineSheet({ jobs, folder, close }: {
         filters: [{ name: "MP4 video", extensions: ["mp4"] }],
       });
       if (!destination) return;
-      await invoke("combine_completed", { ids: selected, destination });
+      await invoke("combine_completed", { ids: selected, destination, fetchMatching });
       setSaved(destination);
     } catch (e) {
       setError(String(e));
@@ -63,11 +64,13 @@ export function CombineSheet({ jobs, folder, close }: {
             </div>;
           })}
         </div>
+        <label><input type="checkbox" checked={fetchMatching} disabled={busy}
+          onChange={e => setFetchMatching(e.target.checked)} /> Fetch matching video tracks from YouTube if needed</label>
         {error && <p role="alert" className="export-error">{error}</p>}
         <div className="sheet-foot">
           <small>{selected.length} selected</small>
           <button className="primary" disabled={busy || selected.length < 2} onClick={() => void combine()}>
-            {busy ? "Combining…" : "Save combined MP4…"}
+            {busy ? (fetchMatching ? "Preparing tracks and combining…" : "Combining…") : "Save combined MP4…"}
           </button>
         </div>
       </>}

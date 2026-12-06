@@ -375,7 +375,7 @@ impl Runtime {
         }
         Ok(payload)
     }
-    pub fn combine(&self, ids: &[String], destination: PathBuf) -> Result<()> {
+    pub fn combine(&self, ids: &[String], destination: PathBuf, fetch_matching: bool) -> Result<()> {
         let _export = self.combine_lock.try_lock().map_err(|_| "An export is already running")?;
         let sources = {
             let q = self.queue.lock().unwrap();
@@ -390,11 +390,12 @@ impl Runtime {
                 sources.push(crate::combine::Source {
                     path: j.file.clone().ok_or("Missing completed file")?,
                     inode: j.file_inode,
+                    video: j.video.clone(),
                 });
             }
             sources
         };
-        crate::combine::export(&sources, &destination, || self.queue.lock().unwrap().stopping)
+        crate::combine::export(&sources, &destination, fetch_matching, || self.queue.lock().unwrap().stopping)
     }
     pub fn prepare_idle_quit(&self) -> bool {
         let mut q = self.queue.lock().unwrap();

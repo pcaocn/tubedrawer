@@ -94,9 +94,9 @@ fn download_tools(runtime: State<Runtime>) -> ToolStatus {
     status
 }
 #[tauri::command]
-async fn combine_completed(runtime: State<'_, Runtime>, ids: Vec<String>, destination: std::path::PathBuf) -> Result<()> {
+async fn combine_completed(runtime: State<'_, Runtime>, ids: Vec<String>, destination: std::path::PathBuf, fetch_matching: bool) -> Result<()> {
     let runtime = runtime.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || runtime.combine(&ids, destination)).await.map_err(message)?
+    tauri::async_runtime::spawn_blocking(move || runtime.combine(&ids, destination, fetch_matching)).await.map_err(message)?
 }
 #[tauri::command]
 async fn install_download_tools(runtime: State<'_, Runtime>, ffmpeg_only: Option<bool>) -> Result<ToolStatus> {

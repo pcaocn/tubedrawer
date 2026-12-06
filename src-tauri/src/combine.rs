@@ -6,7 +6,10 @@ use serde_json::Value;
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
-    os::unix::fs::{MetadataExt, symlink},
+    os::unix::{
+        fs::{MetadataExt, symlink},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -16,6 +19,7 @@ use std::{
 pub struct Source {
     pub path: PathBuf,
     pub inode: Option<u64>,
+    pub video: String,
 }
 
 // File-backed pipes let us wait for FFmpeg or FFprobe without filling a pipe,
@@ -24,6 +28,7 @@ fn execute(mut cmd: Command, stopping: &impl Fn() -> bool) -> Result<Vec<u8>> {
     let mut stdout = tempfile::tempfile().map_err(message)?;
     let mut stderr = tempfile::tempfile().map_err(message)?;
     let mut child = cmd
+        .process_group(0)
         .stdout(stdout.try_clone().map_err(message)?)
         .stderr(stderr.try_clone().map_err(message)?)
         .stdin(Stdio::null())
@@ -31,7 +36,10 @@ fn execute(mut cmd: Command, stopping: &impl Fn() -> bool) -> Result<Vec<u8>> {
         .map_err(message)?;
     let status = loop {
         if stopping() {
-            let _ = child.kill();
+            // yt-dlp may also have spawned a downloader or JavaScript runtime.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
             let _ = child.wait();
             return Err("Export interrupted".into());
         }
@@ -73,7 +81,230 @@ fn probe(path: &Path, stopping: &impl Fn() -> bool) -> Result<(Vec<Value>, f64)>
     Ok((std::mem::take(streams), duration))
 }
 
-pub fn export(sources: &[Source], destination: &Path, stopping: impl Fn() -> bool) -> Result<()> {
+fn field(v: &Value) -> String {
+    match v {
+        Value::Null => "unspecified".into(),
+        Value::String(s) => s.clone(),
+        _ => v.to_string(),
+    }
+}
+
+fn difference(a: &Value, b: &Value, skip_time: bool) -> Option<String> {
+    // A stream-copy remux can rewrite the MP4 clock. Decoder configuration,
+    // color, rotation and audio layout still need to agree.
+    for (key, label) in [
+        ("codec_type", "track type"),
+        ("codec_name", "codec"),
+        ("width", "width"),
+        ("height", "height"),
+        ("pix_fmt", "pixel format"),
+        ("sample_rate", "sample rate"),
+        ("channels", "channel count"),
+        ("channel_layout", "channel layout"),
+        ("profile", "profile"),
+        ("level", "level"),
+        ("color_range", "color range"),
+        ("color_space", "color space"),
+        ("color_transfer", "transfer function"),
+        ("color_primaries", "color primaries"),
+        ("sample_aspect_ratio", "pixel aspect ratio"),
+        ("side_data_list", "display metadata"),
+        ("time_base", "time base"),
+        ("extradata_hash", "decoder configuration"),
+    ] {
+        if a[key] == b[key] || (skip_time && key == "time_base") {
+            continue;
+        }
+        if key == "extradata_hash" {
+            return Some(format!(
+                "{} decoder configuration differs",
+                field(&a["codec_name"])
+            ));
+        }
+        return Some(format!("{label} {} vs {}", field(&a[key]), field(&b[key])));
+    }
+    None
+}
+
+// Only pair tracks automatically when each file contains one video and one audio track.
+fn av(streams: &[Value]) -> Option<(&Value, &Value)> {
+    if streams.len() != 2 {
+        return None;
+    }
+    Some((
+        streams.iter().find(|s| s["codec_type"] == "video")?,
+        streams.iter().find(|s| s["codec_type"] == "audio")?,
+    ))
+}
+
+fn format_selector(video: &Value) -> Result<String> {
+    let prefixes: &[&str] = match video["codec_name"].as_str() {
+        Some("vp9") => &["vp9", "vp09"],
+        Some("av1") => &["av01", "av1"],
+        Some("h264") => &["avc1", "avc3", "h264"],
+        _ => return Err("No YouTube rendition selector for this video codec.".into()),
+    };
+    let w = video["width"].as_u64().ok_or("Missing video width")?;
+    let h = video["height"].as_u64().ok_or("Missing video height")?;
+    Ok(prefixes
+        .iter()
+        .map(|p| format!("bv[vcodec^={p}][width={w}][height={h}]"))
+        .collect::<Vec<_>>()
+        .join("/"))
+}
+
+fn fetch_video(
+    source: &Source,
+    target: &Value,
+    path: &Path,
+    stop: &impl Fn() -> bool,
+) -> Result<()> {
+    if !crate::queue::valid_video(&source.video) {
+        return Err("Missing original YouTube video ID.".into());
+    }
+    let mut cmd = crate::ytdlp::base()?;
+    cmd.current_dir(path.parent().unwrap())
+        .args([
+            "--quiet",
+            "--no-warnings",
+            "--no-progress",
+            "--no-playlist",
+            "--match-filters",
+            "!is_live",
+            "-f",
+            &format_selector(target)?,
+            "-o",
+        ])
+        .arg(path.file_name().unwrap())
+        .arg("--")
+        .arg(format!("https://www.youtube.com/watch?v={}", source.video));
+    execute(cmd, stop)?;
+    Ok(())
+}
+
+struct Clip<'a> {
+    source: &'a Source,
+    streams: Vec<Value>,
+    duration: f64,
+}
+
+fn name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn check_tracks(reference: &[Value], other: &[Value]) -> Result<()> {
+    if reference.len() != other.len() {
+        return Err(format!(
+            "track count {} vs {}",
+            reference.len(),
+            other.len()
+        ));
+    }
+    for (a, b) in reference.iter().zip(other) {
+        if let Some(diff) = difference(a, b, false) {
+            return Err(format!("{} track: {diff}", field(&a["codec_type"])));
+        }
+    }
+    Ok(())
+}
+
+// Called only for two-track files. Map every track in reference order and
+// rescale the video timestamps before passing the clip to the concat demuxer.
+fn prepare_av(
+    clip: &Clip,
+    reference: &[Value],
+    alias: &Path,
+    replacement: Option<&Path>,
+    stop: &impl Fn() -> bool,
+) -> Result<()> {
+    let (target, _) = av(reference).unwrap();
+    let scale = target["time_base"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("1/"))
+        .and_then(|s| s.parse::<i32>().ok())
+        .filter(|n| *n > 0)
+        .ok_or("Unsupported MP4 video time base")?;
+    let mut cmd = tools::command("ffmpeg")?;
+    cmd.args([
+        "-nostdin",
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+    ])
+    .arg(&clip.source.path);
+    if let Some(path) = replacement {
+        let (streams, duration) = probe(path, stop)?;
+        if streams.len() != 1
+            || streams[0]["codec_name"] != target["codec_name"]
+            || streams[0]["width"] != target["width"]
+            || streams[0]["height"] != target["height"]
+        {
+            return Err("YouTube returned a different video format than requested.".into());
+        }
+        if (duration - clip.duration).abs() > 0.15 {
+            return Err(
+                "The YouTube rendition has a different duration from the original download.".into(),
+            );
+        }
+        cmd.args(["-protocol_whitelist", "file", "-i"]).arg(path);
+    }
+    for stream in reference {
+        let map = if stream["codec_type"] == "audio" {
+            "0:a:0"
+        } else if replacement.is_some() {
+            "1:v:0"
+        } else {
+            "0:v:0"
+        };
+        cmd.args(["-map", map]);
+    }
+    cmd.args([
+        "-c",
+        "copy",
+        "-video_track_timescale",
+        &scale.to_string(),
+        "-map_chapters",
+        "-1",
+        "-f",
+        "mp4",
+    ])
+    .arg(alias);
+    execute(cmd, stop)?;
+    let (prepared, duration) = probe(alias, stop)?;
+    check_tracks(reference, &prepared)?;
+    if (duration - clip.duration).abs() > 0.15 {
+        return Err("Prepared clip duration differs from the original.".into());
+    }
+    Ok(())
+}
+
+pub fn export(
+    sources: &[Source],
+    destination: &Path,
+    fetch_matching: bool,
+    stopping: impl Fn() -> bool,
+) -> Result<()> {
+    export_with(
+        sources,
+        destination,
+        fetch_matching,
+        &stopping,
+        |source, target, path| fetch_video(source, target, path, &stopping),
+    )
+}
+
+fn export_with(
+    sources: &[Source],
+    destination: &Path,
+    fetch_matching: bool,
+    stopping: &impl Fn() -> bool,
+    fetch: impl Fn(&Source, &Value, &Path) -> Result<()>,
+) -> Result<()> {
     if sources.len() < 2 {
         return Err("Select at least two completed videos.".into());
     }
@@ -89,10 +320,8 @@ pub fn export(sources: &[Source], destination: &Path, stopping: impl Fn() -> boo
         return Err(collision.into());
     }
     let dir = tempfile::tempdir().map_err(message)?;
-    let mut manifest = String::from("ffconcat version 1.0\n");
-    let mut expected = None;
-    let mut duration = 0.0;
-    for (index, source) in sources.iter().enumerate() {
+    let mut clips = Vec::new();
+    for source in sources {
         let path = &source.path;
         let metadata = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
         if !metadata.is_file() || source.inode.is_some_and(|i| i != metadata.ino()) {
@@ -101,20 +330,90 @@ pub fn export(sources: &[Source], destination: &Path, stopping: impl Fn() -> boo
                 path.display()
             ));
         }
-        let (streams, seconds) =
-            probe(path, &stopping).map_err(|e| format!("{}: {e}", path.display()))?;
-        if expected.as_ref().is_some_and(|first| *first != streams) {
-            return Err(format!(
-                "{} has a different stream layout or encoding from the first video. Choose files with matching video and audio settings for a lossless join.",
-                path.display()
-            ));
+        let (streams, duration) =
+            probe(path, stopping).map_err(|e| format!("{}: {e}", name(path)))?;
+        clips.push(Clip {
+            source,
+            streams,
+            duration,
+        });
+    }
+    // Favor the existing codec shared by the most clips. Ties follow playback order.
+    let mut reference_index = 0;
+    if clips.iter().all(|c| av(&c.streams).is_some()) {
+        let mut counts = std::collections::HashMap::new();
+        let codecs: Vec<_> = clips
+            .iter()
+            .map(|c| {
+                av(&c.streams).unwrap().0["codec_name"]
+                    .as_str()
+                    .unwrap_or("")
+            })
+            .collect();
+        for codec in &codecs {
+            *counts.entry(*codec).or_insert(0usize) += 1;
         }
-        expected.get_or_insert(streams);
-        duration += seconds;
-        // Only generated, relative names enter the concat language. Source paths
-        // can contain quotes, newlines, or any other valid macOS filename bytes.
+        let most = *counts.values().max().unwrap();
+        reference_index = codecs.iter().position(|c| counts[c] == most).unwrap();
+    }
+    let reference = &clips[reference_index];
+    let expected = &reference.streams;
+    let duration: f64 = clips.iter().map(|c| c.duration).sum();
+    let mut manifest = String::from("ffconcat version 1.0\n");
+    for (index, clip) in clips.iter().enumerate() {
         let alias = format!("clip-{index}.mp4");
-        symlink(path, dir.path().join(&alias)).map_err(message)?;
+        let path = dir.path().join(&alias);
+        let describe = |error: String| {
+            format!(
+                "{} and {}: {error}",
+                name(&reference.source.path),
+                name(&clip.source.path)
+            )
+        };
+        if expected == &clip.streams {
+            symlink(&clip.source.path, &path).map_err(message)?;
+        } else if let (Some((v, a)), Some((other, audio))) = (av(expected), av(&clip.streams)) {
+            if let Some(diff) = difference(a, audio, false) {
+                return Err(describe(format!("audio {diff}")));
+            }
+            let replacement = if v["codec_name"] != other["codec_name"] {
+                let mismatch = format!(
+                    "video codec {} vs {}",
+                    field(&v["codec_name"]),
+                    field(&other["codec_name"])
+                );
+                if v["width"] != other["width"] || v["height"] != other["height"] {
+                    return Err(describe(format!(
+                        "{mismatch}; dimensions {}×{} vs {}×{}",
+                        v["width"], v["height"], other["width"], other["height"]
+                    )));
+                }
+                if !fetch_matching {
+                    return Err(describe(format!(
+                        "{mismatch}. Enable “Fetch matching video tracks” to try a same-resolution rendition."
+                    )));
+                }
+                let file = dir.path().join(format!("video-{index}.media"));
+                fetch(clip.source, v, &file).map_err(|e| {
+                    format!(
+                        "Could not fetch matching {} video for {}: {e}",
+                        field(&v["codec_name"]),
+                        name(&clip.source.path)
+                    )
+                })?;
+                Some(file)
+            } else {
+                if let Some(diff) = difference(v, other, true) {
+                    return Err(describe(format!("video {diff}")));
+                }
+                None
+            };
+            prepare_av(clip, expected, &path, replacement.as_deref(), stopping)
+                .map_err(describe)?;
+        } else {
+            check_tracks(expected, &clip.streams).map_err(describe)?;
+            symlink(&clip.source.path, &path).map_err(message)?;
+        }
         manifest.push_str(&format!("file {alias}\n"));
     }
     fs::write(dir.path().join("inputs.ffconcat"), manifest).map_err(message)?;
@@ -150,9 +449,9 @@ pub fn export(sources: &[Source], destination: &Path, stopping: impl Fn() -> boo
             "mp4",
         ])
         .arg(temp.path());
-    execute(cmd, &stopping)?;
-    let (streams, actual_duration) = probe(temp.path(), &stopping)?;
-    if streams.len() != expected.as_ref().unwrap().len()
+    execute(cmd, stopping)?;
+    let (streams, actual_duration) = probe(temp.path(), stopping)?;
+    if streams.len() != expected.len()
         || (actual_duration - duration).abs() > 0.15 + sources.len() as f64 * 0.06
     {
         return Err("FFmpeg output did not match the selected tracks and duration.".into());
@@ -169,4 +468,155 @@ pub fn export(sources: &[Source], destination: &Path, stopping: impl Fn() -> boo
                 message(e)
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn ffmpeg(args: &[&str], path: &Path) {
+        let out = tools::command("ffmpeg")
+            .unwrap()
+            .args(["-v", "error"])
+            .args(args)
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn hashes(path: &Path, stream: &str) -> Vec<u8> {
+        let out = tools::command("ffprobe")
+            .unwrap()
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                stream,
+                "-show_packets",
+                "-show_data_hash",
+                "sha256",
+                "-show_entries",
+                "packet=data_hash",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        // Ignore packet side data, which carries container-specific trim metadata.
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .flat_map(|line| line.split(','))
+            .filter(|v| v.starts_with("SHA256:"))
+            .flat_map(|v| v.bytes())
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg with VP9 and Opus encoders"]
+    fn combines_alternate_video_with_original_audio_in_playback_order() {
+        let root = tempfile::tempdir().unwrap();
+        let colors = ["red", "green", "blue"];
+        let encoders = tools::command("ffmpeg")
+            .unwrap()
+            .arg("-encoders")
+            .output()
+            .unwrap();
+        let encoders = String::from_utf8_lossy(&encoders.stdout);
+        let first = if encoders.contains("libaom-av1") {
+            "libaom-av1"
+        } else {
+            "mpeg4"
+        };
+        let clips: Vec<_> = colors
+            .iter()
+            .enumerate()
+            .map(|(i, color)| {
+                let path = root.path().join(format!("movement-{i}.mp4"));
+                ffmpeg(
+                    &[
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        &format!("color={color}:s=96x96:r=25"),
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        &format!("sine=frequency={}:sample_rate=48000", 220 * (i + 1)),
+                        "-t",
+                        "0.6",
+                        "-ac",
+                        "2",
+                        "-c:a",
+                        "libopus",
+                        "-c:v",
+                        if i == 0 { first } else { "libvpx-vp9" },
+                        "-threads",
+                        "1",
+                        "-video_track_timescale",
+                        if i == 1 { "16000" } else { "12800" },
+                    ],
+                    &path,
+                );
+                Source {
+                    path,
+                    inode: None,
+                    video: format!("aaaaaaaaaa{i}"),
+                }
+            })
+            .collect();
+        let alt = root.path().join("movement-0.webm");
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "color=red:s=96x96:r=25",
+                "-t",
+                "0.6",
+                "-c:v",
+                "libvpx-vp9",
+                "-threads",
+                "1",
+            ],
+            &alt,
+        );
+        let out = root.path().join("sonata.mp4");
+        let called = Cell::new(0);
+        let fetch = |source: &Source, target: &Value, to: &Path| {
+            called.set(called.get() + 1);
+            assert_eq!(source.video, clips[0].video);
+            assert!(format_selector(target)?.contains("bv[vcodec^=vp9][width=96][height=96]"));
+            fs::copy(&alt, to).map_err(message)?;
+            Ok(())
+        };
+        let error = export_with(&clips, &out, false, &|| false, &fetch).unwrap_err();
+        assert!(error.contains("video codec vp9 vs"));
+        assert_eq!(called.get(), 0);
+        let unavailable = export_with(&clips, &out, true, &|| false, |_, _, _| {
+            Err("Requested format is not available".into())
+        })
+        .unwrap_err();
+        assert!(unavailable.contains("movement-0.mp4"));
+        assert!(!out.exists());
+
+        export_with(&clips, &out, true, &|| false, fetch).unwrap();
+        assert_eq!(called.get(), 1);
+        for (track, first_path) in [("a", &clips[0].path), ("v", &alt)] {
+            let mut expected = hashes(first_path, track);
+            assert!(!expected.is_empty());
+            for clip in &clips[1..] {
+                expected.extend(hashes(&clip.path, track));
+            }
+            assert_eq!(hashes(&out, track), expected);
+        }
+    }
 }

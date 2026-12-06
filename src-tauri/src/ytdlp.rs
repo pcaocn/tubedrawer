@@ -13,7 +13,7 @@ use std::{
 fn emit(value: Value) {
     println!("{value}");
 }
-fn base() -> Result<Command> {
+pub(crate) fn base() -> Result<Command> {
     let mut cmd = tools::command("yt-dlp")?;
     cmd.env("PYTHONUNBUFFERED", "1").args([
         "--ignore-config",

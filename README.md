@@ -18,7 +18,7 @@ For a Downloads access prompt, allow TubeDrawer under **System Settings → Priv
 
 ## Combine finished videos
 
-In **Completed**, choose **Combine videos…**. Check clips in playback order, use the arrows to reorder them, then choose **Save combined MP4…** and a new filename. The export copies the encoded streams directly. Clips must have compatible stream layouts, video and audio codecs, dimensions, time bases, and codec settings. The original downloads stay in history and on disk. The combined MP4 is a separate file at the location you choose.
+In **Completed**, choose **Combine videos…**. Check clips in playback order, use the arrows to reorder them, then choose **Save combined MP4…** and a new filename. The export copies the encoded streams directly. For clips with one video and one audio track, TubeDrawer can align MP4 video time bases and track order. If the video codecs differ, enable **Fetch matching video tracks from YouTube if needed**. TubeDrawer requests a temporary video-only rendition at the same dimensions, favoring the codec used by the most selected clips. It keeps the original audio and checks the replacement’s duration and stream settings before joining. Export requires compatible streams and an available matching rendition for each replacement. The original downloads stay in history and on disk. The combined MP4 is a separate file at the location you choose.
 
 ## Build
 
