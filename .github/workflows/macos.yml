@@ -21,6 +21,7 @@ jobs:
       - run: npm run build:ui
       - run: cargo test --release --target aarch64-apple-darwin --locked --manifest-path src-tauri/Cargo.toml
       - run: cargo test --release --target aarch64-apple-darwin --locked --manifest-path src-tauri/Cargo.toml installed_yt_dlp_merges_separate_tracks -- --ignored
+      - run: cargo test --release --target aarch64-apple-darwin --locked --manifest-path src-tauri/Cargo.toml --test combine -- --ignored
       - run: npm run build -- -- --locked
       - name: Check packaged app and worker entry point
         run: |

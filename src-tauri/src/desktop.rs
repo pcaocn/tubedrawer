@@ -94,8 +94,13 @@ fn download_tools(runtime: State<Runtime>) -> ToolStatus {
     status
 }
 #[tauri::command]
-async fn install_download_tools(runtime: State<'_, Runtime>) -> Result<ToolStatus> {
-    let status = tauri::async_runtime::spawn_blocking(tools::install)
+async fn combine_completed(runtime: State<'_, Runtime>, ids: Vec<String>, destination: std::path::PathBuf) -> Result<()> {
+    let runtime = runtime.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || runtime.combine(&ids, destination)).await.map_err(message)?
+}
+#[tauri::command]
+async fn install_download_tools(runtime: State<'_, Runtime>, ffmpeg_only: Option<bool>) -> Result<ToolStatus> {
+    let status = tauri::async_runtime::spawn_blocking(move || tools::install(ffmpeg_only.unwrap_or(false)))
         .await
         .map_err(message)??;
     runtime.set_tools_ready(status.missing.is_empty());
@@ -173,6 +178,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             snapshot,
             terminal_output,
+            combine_completed,
             enqueue,
             settings,
             cancel,
@@ -207,9 +213,9 @@ pub fn run() {
             let pending = prompt_open.clone();
             let app = handle.clone();
             let mut dialog = handle.dialog()
-                .message("Quitting will interrupt active downloads. You can retry them the next time you open TubeDrawer.")
+                .message("Quitting will interrupt active downloads and exports.")
                 .title("Quit TubeDrawer?")
-                .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Keep Downloading".into()));
+                .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Keep Working".into()));
             if let Some(window) = handle.get_webview_window("main") {
                 dialog = dialog.parent(&window);
             }

@@ -6,7 +6,7 @@ TubeDrawer is a YouTube downloader for Apple Silicon Macs. The Tauri app manages
 
 Download **TubeDrawer-arm64** from a successful [Apple Silicon build](https://github.com/pcaocn/tubedrawer/actions/workflows/macos.yml). Extract the ZIP and open TubeDrawer. Development builds are unsigned or ad-hoc signed and are not notarized.
 
-TubeDrawer looks for executable tools in the Apple Silicon Homebrew location and on its process PATH. If a tool is missing, the app displays the exact Homebrew command. **Install with Homebrew** runs it after you click. If Homebrew itself is missing, **Get Homebrew** opens the official installation site. Return to the app and click **Check again** after installing. To update the downloader independently, run `brew upgrade yt-dlp`.
+TubeDrawer looks for executable tools in the Apple Silicon Homebrew location and on its process PATH. On launch, if FFmpeg or FFprobe is missing and Homebrew is available, TubeDrawer runs `brew install ffmpeg`. For other missing tools or a failed installation, the app offers **Install with Homebrew**. If Homebrew itself is missing, **Get Homebrew** opens the official installation site. Return to the app and click **Check again** after installing. To update the downloader independently, run `brew upgrade yt-dlp`.
 
 Paste or drop a YouTube link. A playlist opens a checklist. All available videos start selected. A single video enters the queue immediately. Each download uses the highest available quality and save to `~/Downloads`. Settings controls the destination and the number of simultaneous jobs, initially two. Appearance follows macOS. Click the sun or moon to choose System, Light, or Dark.
 
@@ -15,6 +15,10 @@ The app downloads on-demand video and audio and requests MP4 stream copying. The
 Closing the window or pressing ⌘Q quits TubeDrawer. During an active download, choose Keep Downloading or Quit. Interrupted jobs can be retried on relaunch.
 
 For a Downloads access prompt, allow TubeDrawer under **System Settings → Privacy & Security → Files & Folders → TubeDrawer → Downloads Folder**. On the same volume, intermediate tracks are stored in TubeDrawer’s Application Support folder. The app publishes the finished video to the chosen destination.
+
+## Combine finished videos
+
+In **Completed**, choose **Combine videos…**. Check clips in playback order, use the arrows to reorder them, then choose **Save combined MP4…** and a new filename. The export copies the encoded streams directly. Clips must have compatible stream layouts, video and audio codecs, dimensions, time bases, and codec settings. The original downloads stay in history and on disk. The combined MP4 is a separate file at the location you choose.
 
 ## Build
 

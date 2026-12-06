@@ -19,6 +19,7 @@ pub struct Runtime {
     pub output: Arc<OutputLog>,
     worker: PathBuf,
     tools_ready: Arc<AtomicBool>,
+    combine_lock: Arc<Mutex<()>>,
     changed: Arc<dyn Fn() + Send + Sync>,
 }
 #[derive(Deserialize)]
@@ -59,6 +60,7 @@ impl Runtime {
             queue: Arc::new(Mutex::new(q)),
             output: Arc::default(),
             worker,
+            combine_lock: Arc::default(),
             tools_ready: Arc::new(AtomicBool::new(true)),
             changed: Arc::new(changed),
         }
@@ -373,9 +375,30 @@ impl Runtime {
         }
         Ok(payload)
     }
+    pub fn combine(&self, ids: &[String], destination: PathBuf) -> Result<()> {
+        let _export = self.combine_lock.try_lock().map_err(|_| "An export is already running")?;
+        let sources = {
+            let q = self.queue.lock().unwrap();
+            if q.stopping { return Err("TubeDrawer is quitting".into()); }
+            let mut seen = std::collections::HashSet::new();
+            let mut sources = Vec::new();
+            for id in ids {
+                let j = &q.jobs[q.index(id)?];
+                if j.stage != "Completed" || !seen.insert(id) {
+                    return Err("Choose distinct completed videos.".into());
+                }
+                sources.push(crate::combine::Source {
+                    path: j.file.clone().ok_or("Missing completed file")?,
+                    inode: j.file_inode,
+                });
+            }
+            sources
+        };
+        crate::combine::export(&sources, &destination, || self.queue.lock().unwrap().stopping)
+    }
     pub fn prepare_idle_quit(&self) -> bool {
         let mut q = self.queue.lock().unwrap();
-        if !q.stopping && q.jobs.iter().any(Job::busy) {
+        if !q.stopping && (q.jobs.iter().any(Job::busy) || self.combine_lock.try_lock().is_err()) {
             return false;
         }
         q.stopping = true;
@@ -387,6 +410,9 @@ impl Runtime {
         for child in q.children.values_mut() {
             stop_worker(child);
         }
+        drop(q);
+        // Allow the export to reap FFmpeg and remove its temporary output before exit.
+        drop(self.combine_lock.lock().unwrap());
     }
 }
 

@@ -462,3 +462,13 @@ dialog::backdrop {
   padding: 0 20px;
   color: var(--danger);
 }
+
+.combine-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.combine-row label { flex: 1; min-width: 0; border: 0; }
+.combine-row label span, .export-path, .export-error { overflow-wrap: anywhere; }
+.export-error { color: var(--danger); margin-bottom: 10px; }

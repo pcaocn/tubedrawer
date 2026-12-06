@@ -3,10 +3,12 @@ import { Icon } from "./Icon";
 export function Sheet({
   title,
   close,
+  busy = false,
   children,
 }: {
   title: string;
   close: () => void;
+  busy?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -18,12 +20,12 @@ export function Sheet({
       ref={ref}
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        if (!busy) close();
       }}
     >
       <div className="sheet-head">
         <h2>{title}</h2>
-        <button className="icon" aria-label="Close" onClick={close}>
+        <button className="icon" aria-label="Close" disabled={busy} onClick={close}>
           <Icon name="cancel" />
         </button>
       </div>

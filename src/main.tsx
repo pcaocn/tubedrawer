@@ -9,6 +9,7 @@ import { parseLink } from "./links";
 import { Icon } from "./Icon";
 import { Sheet } from "./Sheet";
 import { OutputPanel } from "./OutputPanel";
+import { CombineSheet } from "./CombineSheet";
 import { PlaylistSheet } from "./PlaylistSheet";
 import {
   byteSize,
@@ -24,7 +25,8 @@ interface ToolStatus { brew: boolean; missing: string[] }
 
 function App() {
   const [tools, setTools] = useState<ToolStatus>();
-  const [installing, setInstalling] = useState(false);
+  const [installing, setInstalling] = useState<"ffmpeg" | "tools" | null>(null);
+  const [combineOpen, setCombineOpen] = useState(false);
   const [snap, setSnap] = useState<Snapshot>(),
     [view, setView] = useState<"Downloads" | "Completed">("Downloads");
   const [prefs, setPrefs] = useState(false),
@@ -36,22 +38,32 @@ function App() {
   const refreshTools = useCallback(async () => {
     const status = await invoke<ToolStatus>("download_tools");
     setTools(status);
+    return status;
   }, []);
   useEffect(() => {
     const check = () => { void refreshTools().catch(report); };
-    check();
+    void refreshTools().then(async status => {
+      if (status.brew && status.missing.includes("ffmpeg")) {
+        setInstalling("ffmpeg");
+        try {
+          setTools(await invoke<ToolStatus>("install_download_tools", { ffmpegOnly: true }));
+        } finally {
+          setInstalling(null);
+        }
+      }
+    }).catch(report);
     window.addEventListener("focus", check);
     return () => window.removeEventListener("focus", check);
   }, [refreshTools]);
   async function installTools() {
-    setInstalling(true);
+    setInstalling("tools");
     setError("");
     try {
       setTools(await invoke<ToolStatus>("install_download_tools"));
     } catch (e) {
       report(e);
     } finally {
-      setInstalling(false);
+      setInstalling(null);
     }
   }
   const call = (cmd: string, args?: Record<string, unknown>) => {
@@ -238,6 +250,10 @@ function App() {
             </small>
           )}
           <div className="actions">
+            {view === "Completed" && done.length > 0 && (
+              <button disabled={done.length < 2 || !tools || tools.missing.includes("ffmpeg")}
+                onClick={() => setCombineOpen(true)}>Combine videos…</button>
+            )}
             <div className="appearance"
               onBlur={e => {
                 if (!e.currentTarget.contains(e.relatedTarget)) setThemeMenu(false);
@@ -286,16 +302,16 @@ function App() {
         </header>
         {!!tools?.missing.length && (
           <section className="tool-setup" aria-label="Download tools">
-            <b>{installing ? "Installing download tools…" : "Download tools needed"}</b>
+            <b>{installing === "ffmpeg" ? "Installing FFmpeg with Homebrew…" : installing ? "Installing download tools…" : "Download tools needed"}</b>
             <p>{tools.brew
-              ? <><code>brew install {tools.missing.join(" ")}</code></>
+              ? <><code>brew install {installing === "ffmpeg" ? "ffmpeg" : tools.missing.join(" ")}</code></>
               : "Install Homebrew, then check again to set up the download tools."}</p>
-            <button className="primary" disabled={installing} onClick={() => tools.brew
+            <button className="primary" disabled={!!installing} onClick={() => tools.brew
               ? void installTools()
               : call("homebrew_website")}>
               {tools.brew ? "Install with Homebrew" : "Get Homebrew"}
             </button>
-            <button disabled={installing} onClick={() => void refreshTools().catch(report)}>Check again</button>
+            <button disabled={!!installing} onClick={() => void refreshTools().catch(report)}>Check again</button>
           </section>
         )}
         {error && (
@@ -348,6 +364,8 @@ function App() {
         </footer>
       </main>
       {snap?.settings.terminal_enabled && <OutputPanel />}
+      {combineOpen && snap && <CombineSheet jobs={done} folder={snap.settings.folder}
+        close={() => setCombineOpen(false)} />}
       {prefs && snap && (
         <Sheet title="Settings" close={() => setPrefs(false)}>
           <div className="pref-row">

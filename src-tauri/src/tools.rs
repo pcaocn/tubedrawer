@@ -59,14 +59,15 @@ fn status_in(dirs: &[PathBuf]) -> ToolStatus {
     }
 }
 static INSTALL: Mutex<()> = Mutex::new(());
-pub fn install() -> Result<ToolStatus> {
+pub fn install(ffmpeg_only: bool) -> Result<ToolStatus> {
     let _lock = INSTALL
         .try_lock()
         .map_err(|_| "Installation is already running".to_owned())?;
-    install_in(&directories())
+    install_in(&directories(), ffmpeg_only)
 }
-fn install_in(dirs: &[PathBuf]) -> Result<ToolStatus> {
-    let tools = status_in(dirs);
+fn install_in(dirs: &[PathBuf], ffmpeg_only: bool) -> Result<ToolStatus> {
+    let mut tools = status_in(dirs);
+    if ffmpeg_only { tools.missing.retain(|name| *name == "ffmpeg"); }
     if !tools.missing.is_empty() {
         let output = command_in(dirs, "brew")?
             .arg("install")
@@ -131,12 +132,18 @@ for name in "$@"; do
 done
 "#,
         );
+        let after_startup = install_in(&dirs, true).unwrap();
+        assert_eq!(after_startup.missing, ["yt-dlp"]);
+        assert_eq!(fs::read_to_string(dir.path().join("calls")).unwrap(), "install ffmpeg\n");
+        for name in ["calls", "ffmpeg", "ffprobe"] {
+            fs::remove_file(dir.path().join(name)).unwrap();
+        }
         exe("yt-dlp", "");
         exe("deno", "");
         assert_eq!(status_in(&dirs).missing, ["ffmpeg"]);
         assert!(!dir.path().join("calls").exists());
-        assert!(install_in(&dirs).unwrap().missing.is_empty());
-        assert!(install_in(&dirs).unwrap().missing.is_empty());
+        assert!(install_in(&dirs, true).unwrap().missing.is_empty());
+        assert!(install_in(&dirs, true).unwrap().missing.is_empty());
         assert_eq!(
             fs::read_to_string(dir.path().join("calls")).unwrap(),
             "install ffmpeg\n"
