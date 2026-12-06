@@ -8,6 +8,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { parseLink } from "./links";
 import { Icon } from "./Icon";
 import { Sheet } from "./Sheet";
+import { OutputPanel } from "./OutputPanel";
 import { PlaylistSheet } from "./PlaylistSheet";
 import {
   qualities,
@@ -370,6 +371,7 @@ function App() {
               </section>
             ))}
         </div>
+        <OutputPanel />
         <footer>
           <button
             className="plain"

@@ -1,3 +1,4 @@
+use crate::output::OutputLog;
 use crate::queue::{Job, Queue, Result, message};
 use serde::Deserialize;
 use std::{
@@ -15,6 +16,7 @@ use std::{
 #[derive(Clone)]
 pub struct Runtime {
     pub queue: Arc<Mutex<Queue>>,
+    pub output: Arc<OutputLog>,
     worker: PathBuf,
     tools_ready: Arc<AtomicBool>,
     changed: Arc<dyn Fn() + Send + Sync>,
@@ -22,6 +24,9 @@ pub struct Runtime {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum Update {
+    Log {
+        text: String,
+    },
     Metadata {
         title: String,
         author: String,
@@ -48,6 +53,7 @@ impl Runtime {
     pub fn new(q: Queue, worker: PathBuf, changed: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             queue: Arc::new(Mutex::new(q)),
+            output: Arc::default(),
             worker,
             tools_ready: Arc::new(AtomicBool::new(true)),
             changed: Arc::new(changed),
@@ -122,6 +128,8 @@ impl Runtime {
         Ok(())
     }
     fn run(&self, job: Job) {
+        self.output
+            .push(&job.video, "[TubeDrawer] Starting download");
         let result = self.run_inner(&job);
         let mut q = self.queue.lock().unwrap();
         q.running.remove(&job.id);
@@ -133,6 +141,7 @@ impl Runtime {
         if let Err(e) = result {
             if q.jobs[i].stage != "Canceled" && q.jobs[i].stage != "Completed" {
                 q.jobs[i].stage = "Failed".into();
+                self.output.push(&job.video, &format!("[TubeDrawer] {e}"));
                 q.jobs[i].error = Some(e);
                 q.jobs[i].file = None;
             }
@@ -190,6 +199,11 @@ impl Runtime {
             }
             let mut persist = true;
             match event {
+                Update::Log { text } => {
+                    drop(q);
+                    self.output.push(&job.video, &text);
+                    continue;
+                }
                 Update::Metadata {
                     title,
                     author,
@@ -250,14 +264,34 @@ impl Runtime {
         {
             return Err("Invalid playlist ID".into());
         }
-        let result = Command::new(&self.worker)
+        let mut child = Command::new(&self.worker)
             .args(["--worker", "playlist", id])
             .stdin(Stdio::null())
-            .output()
+            .stdout(Stdio::piped())
+            .spawn()
             .map_err(message)?;
-        let payload: serde_json::Value = serde_json::from_slice(&result.stdout)
-            .map_err(|_| "Cannot read playlist".to_string())?;
-        if !result.status.success() {
+        let mut payload = None;
+        let read = (|| -> Result<()> {
+            for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+                let event: serde_json::Value =
+                    serde_json::from_str(&line.map_err(message)?).map_err(message)?;
+                match event["kind"].as_str() {
+                    Some("log") => self
+                        .output
+                        .push(id, event["text"].as_str().unwrap_or_default()),
+                    Some("playlist" | "error") => payload = Some(event),
+                    _ => return Err("Unexpected playlist worker response".into()),
+                }
+            }
+            Ok(())
+        })();
+        if read.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait().map_err(message)?;
+        read?;
+        let payload = payload.ok_or("Cannot read playlist")?;
+        if !status.success() || payload["kind"] == "error" {
             return Err(payload["message"]
                 .as_str()
                 .unwrap_or("Playlist unavailable")

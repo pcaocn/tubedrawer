@@ -16,9 +16,10 @@ fn emit(value: Value) {
 }
 fn base() -> Result<Command> {
     let mut cmd = tools::command("yt-dlp")?;
-    cmd.args([
+    cmd.env("PYTHONUNBUFFERED", "1").args([
         "--ignore-config",
         "--no-color",
+        "--no-quiet",
         "--output-na-placeholder",
         "null",
     ]);
@@ -32,20 +33,24 @@ fn playlist(id: &str) -> Result<()> {
     {
         return Err("Invalid playlist ID".into());
     }
-    let output = base()?
-        .args([
-            "--yes-playlist",
-            "--flat-playlist",
-            "--dump-single-json",
-            "--",
-        ])
-        .arg(format!("https://www.youtube.com/playlist?list={id}"))
-        .output()
-        .map_err(message)?;
-    if !output.status.success() {
-        return Err(tools::last_error(&output.stderr));
-    }
-    let p: Value = serde_json::from_slice(&output.stdout).map_err(message)?;
+    let mut cmd = base()?;
+    cmd.args([
+        "--yes-playlist",
+        "--flat-playlist",
+        "--dump-single-json",
+        "--",
+    ])
+    .arg(format!("https://www.youtube.com/playlist?list={id}"));
+    let mut data = None;
+    read_output(&mut cmd, |line| {
+        if line.starts_with('{') {
+            data = Some(serde_json::from_str::<Value>(line).map_err(message)?);
+        } else {
+            log(line);
+        }
+        Ok(())
+    })?;
+    let p = data.ok_or("yt-dlp returned no playlist information")?;
     let entries = p["entries"]
         .as_array()
         .ok_or("yt-dlp returned no playlist entries")?
@@ -89,7 +94,7 @@ fn selector(quality: &str) -> String {
 }
 fn configure(cmd: &mut Command, quality: &str, dir: &Path) {
     let metadata = r#"before_dl:TD {"event":"metadata","title":%(title)j,"author":%(channel,uploader)j,"width":%(width)j,"height":%(height)j,"duration":%(duration)j,"size":%(filesize,filesize_approx)j}"#;
-    let progress = r#"download:TD {"event":"progress","stream":%(info.format_id)j,"bytes":%(progress.downloaded_bytes)j}"#;
+    let progress = r#"download:TD {"event":"progress","stream":%(info.format_id)j,"bytes":%(progress.downloaded_bytes)j,"display":%(progress._default_template)j}"#;
     cmd.current_dir(dir)
         .args([
             "--no-simulate",
@@ -158,7 +163,13 @@ fn validate(file: &Path, expected: Option<f64>) -> Result<()> {
     }
     Ok(())
 }
-fn capture(cmd: &mut Command, dir: &Path) -> Result<()> {
+fn log(line: &str) {
+    if !line.trim().is_empty() {
+        emit(json!({"kind":"log", "text":line}));
+    }
+}
+
+fn read_output(cmd: &mut Command, mut stdout: impl FnMut(&str) -> Result<()>) -> Result<()> {
     let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -169,51 +180,16 @@ fn capture(cmd: &mut Command, dir: &Path) -> Result<()> {
     let errors = thread::spawn(move || {
         let mut reason = String::new();
         for line in BufReader::new(stderr).lines().map_while(|r| r.ok()) {
+            log(&line);
             if line.starts_with("ERROR:") || !reason.starts_with("ERROR:") {
                 reason = tools::last_error(line.as_bytes());
             }
         }
         reason
     });
-    let mut duration = None;
-    let mut total = 0;
-    let mut bytes_by_track = HashMap::new();
-    let mut saved = false;
-    let read = (|| -> Result<()> {
-        for line in BufReader::new(child.stdout.take().unwrap()).lines() {
-            let line = line.map_err(message)?;
-            let Some(data) = line.strip_prefix("TD ") else {
-                continue;
-            };
-            let e: Value = serde_json::from_str(data).map_err(message)?;
-            match e["event"].as_str() {
-                Some("metadata") => {
-                    total = e["size"].as_u64().unwrap_or(0);
-                    duration = e["duration"].as_f64();
-                    let resolution = e["height"]
-                        .as_u64()
-                        .unwrap_or(0)
-                        .min(e["width"].as_u64().unwrap_or(u64::MAX));
-                    emit(
-                        json!({"kind":"metadata","author":e["author"].as_str().unwrap_or(""),"title":e["title"].as_str().unwrap_or("YouTube video"),"resolution":resolution,"extension":"mp4","total":total}),
-                    );
-                }
-                Some("progress") => {
-                    if let Some(n) = e["bytes"].as_u64() {
-                        bytes_by_track.insert(e["stream"].as_str().unwrap_or("").to_owned(), n);
-                        let bytes = bytes_by_track.values().sum::<u64>();
-                        emit(
-                            json!({"kind":"progress","bytes":bytes,"total":if total>0{total.max(bytes)}else{0}}),
-                        );
-                    }
-                }
-                Some("merge") => emit(json!({"kind":"stage","stage":"Merging"})),
-                Some("saved") => saved = e["ext"] == "mp4",
-                _ => (),
-            }
-        }
-        Ok(())
-    })();
+    let read = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .try_for_each(|line| stdout(&line.map_err(message)?));
     if read.is_err() {
         let _ = child.kill();
     }
@@ -227,6 +203,50 @@ fn capture(cmd: &mut Command, dir: &Path) -> Result<()> {
             reason
         });
     }
+    Ok(())
+}
+
+fn capture(cmd: &mut Command, dir: &Path) -> Result<()> {
+    let mut duration = None;
+    let mut total = 0;
+    let mut bytes_by_track = HashMap::new();
+    let mut saved = false;
+    read_output(cmd, |line| {
+        let Some(data) = line.strip_prefix("TD ") else {
+            log(line);
+            return Ok(());
+        };
+        let e: Value = serde_json::from_str(data).map_err(message)?;
+        match e["event"].as_str() {
+            Some("metadata") => {
+                total = e["size"].as_u64().unwrap_or(0);
+                duration = e["duration"].as_f64();
+                let resolution = e["height"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .min(e["width"].as_u64().unwrap_or(u64::MAX));
+                emit(
+                    json!({"kind":"metadata","author":e["author"].as_str().unwrap_or(""),"title":e["title"].as_str().unwrap_or("YouTube video"),"resolution":resolution,"extension":"mp4","total":total}),
+                );
+            }
+            Some("progress") => {
+                if let Some(display) = e["display"].as_str() {
+                    log(&format!("[download] {display}"));
+                }
+                if let Some(n) = e["bytes"].as_u64() {
+                    bytes_by_track.insert(e["stream"].as_str().unwrap_or("").to_owned(), n);
+                    let bytes = bytes_by_track.values().sum::<u64>();
+                    emit(
+                        json!({"kind":"progress","bytes":bytes,"total":if total>0{total.max(bytes)}else{0}}),
+                    );
+                }
+            }
+            Some("merge") => emit(json!({"kind":"stage","stage":"Merging"})),
+            Some("saved") => saved = e["ext"] == "mp4",
+            _ => (),
+        }
+        Ok(())
+    })?;
     if !saved {
         return Err("yt-dlp did not produce an on-demand MP4.".into());
     }

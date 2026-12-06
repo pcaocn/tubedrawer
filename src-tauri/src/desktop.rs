@@ -24,6 +24,10 @@ fn snapshot(runtime: State<Runtime>) -> Snapshot {
     }
 }
 #[tauri::command]
+fn terminal_output(runtime: State<Runtime>, after: u64) -> Vec<tubedrawer::output::OutputLine> {
+    runtime.output.since(after)
+}
+#[tauri::command]
 fn enqueue(runtime: State<Runtime>, videos: Vec<String>, quality: String) -> Result<()> {
     runtime.queue.lock().unwrap().enqueue(videos, quality)?;
     runtime.pump();
@@ -163,6 +167,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            terminal_output,
             enqueue,
             settings,
             cancel,

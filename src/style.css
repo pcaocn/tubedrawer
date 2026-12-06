@@ -431,3 +431,39 @@ dialog::backdrop {
 .tool-setup { margin: 12px 24px 0; padding: 14px; border: 1px solid var(--line); border-radius: 9px; }
 .tool-setup p { margin: 6px 0 12px; font-size: 13px; }
 .tool-setup button + button { margin-left: 8px; }
+
+.terminal {
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  flex: none;
+}
+.terminal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 12px;
+}
+.terminal-toggle {
+  font-weight: 600;
+}
+.terminal-toggle[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+.terminal-copy {
+  font-size: 12px;
+  color: var(--muted);
+}
+.terminal pre {
+  height: clamp(64px, 18vh, 180px);
+  overflow: auto;
+  margin: 0;
+  padding: 6px 20px 10px;
+  font: 12px/1.5 ui-monospace, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.terminal small {
+  padding: 0 20px;
+  color: var(--danger);
+}
