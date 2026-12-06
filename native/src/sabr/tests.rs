@@ -83,6 +83,16 @@ fn sabr_only_player_transfers_both_tracks_across_requests() -> Result<()> {
                 assert_eq!(request.config, b"config");
                 assert_eq!(request.state.time, 1500 * n);
                 let mut body = Vec::new();
+                let status = if n == 0 { 2 } else { 1 };
+                frame(
+                    &mut body,
+                    58,
+                    &Protection {
+                        status,
+                        max_retries: Some(1),
+                    }
+                    .encode_to_vec(),
+                );
                 if n == 1 {
                     assert_eq!(request.initialized.len(), 2);
                     assert!(
@@ -167,7 +177,16 @@ fn rejects_verification_and_truncated_segments() -> Result<()> {
         cookie: None,
         backoff: 0,
         redirect: None,
+        pending_budget: None,
     };
+    let pending_with_next_request = [58, 4, 8, 2, 16, 1, 35, 0];
+    session.consume(pending_with_next_request.as_slice(), &mut |_| {})?;
+    assert!(
+        session
+            .consume(pending_with_next_request.as_slice(), &mut |_| {})
+            .unwrap_err()
+            .is::<VerificationRequired>()
+    );
     let err = session
         .consume([58, 2, 8, 3].as_slice(), &mut |_| {})
         .unwrap_err();

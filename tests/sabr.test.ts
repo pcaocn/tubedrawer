@@ -9,7 +9,7 @@ import {
   VerificationRejected,
   webStreamSession,
 } from "../engine/src/sabr.ts";
-import { verificationRejected } from "../src/types.ts";
+import { jobError } from "../src/types.ts";
 
 const video = buildSabrFormat({
   itag: 137,
@@ -77,27 +77,17 @@ for (const statuses of [[3], [2, 3]]) {
   );
 }
 
-test("the queue recognizes old and new verification errors and keeps other failures retryable", () => {
-  const failure = {
-    stage: "Failed",
-    error_code: null,
-    error: "Stream protection attestation rejected after 10 attempts",
-  };
-  assert.ok(verificationRejected(failure));
-  assert.ok(
-    verificationRejected({
-      ...failure,
-      error_code: "verification_rejected",
-      error: null,
-    }),
-  );
-  assert.ok(
-    !verificationRejected({
-      ...failure,
-      error: "Server returned 403 Forbidden",
-    }),
-  );
-  assert.ok(!verificationRejected({ ...failure, stage: "Canceled" }));
+test("failed rows preserve the saved worker reason across app upgrades", () => {
+  const failure = { stage: "Failed", error_code: "verification_rejected" };
+  for (const error of [
+    "YouTube declined access to the SABR stream.",
+    "Google requested verification before returning the YouTube watch page.",
+    "Stream protection attestation rejected after 10 attempts",
+  ]) {
+    assert.equal(jobError({ ...failure, error }), error);
+  }
+  assert.equal(jobError({ ...failure, error: null }), "YouTube requested verification.");
+  assert.equal(jobError({ ...failure, stage: "Queued", error: null }), null);
 });
 
 test("stream URL and request body use the same issued web-player version", () => {

@@ -41,18 +41,24 @@ async function verify(
       ?.split("\n")
       .find((line) => /^selection [\w.+-]+ [\w.+-]+$/.test(line));
     if (report) console.log(name + " " + report);
-    const workerError = e.stdout
-      ?.split("\n")
-      .findLast((line) => line.startsWith('{"kind":"error"'));
+    let workerError: string | undefined;
+    for (const line of (e.stdout ?? "").split("\n")) {
+      if (!line.startsWith("{")) continue;
+      try {
+        const event = JSON.parse(line);
+        if (event?.kind === "error" && typeof event.message === "string")
+          workerError = event.message;
+      } catch {
+        // Other subprocess output can include unstructured diagnostics.
+      }
+    }
     const cliError = e.stderr
       ?.split("\n")
       .findLast((line) => line.startsWith("ERROR:"));
-    const message = workerError
-      ? JSON.parse(workerError).message
-      : (cliError ??
+    const message = workerError ?? cliError ??
         (e.code === "ENOENT"
           ? "Executable missing"
-          : e.message.split("\n")[0]));
+          : e.message.split("\n")[0]);
     console.error(
       `${name} failed: ${String(message).replace(/https?:\/\/\S+/g, "[URL]")}`,
     );

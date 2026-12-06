@@ -124,6 +124,8 @@ pub struct Policy {
 pub struct Protection {
     #[prost(int32, tag = "1")]
     pub status: i32,
+    #[prost(uint32, optional, tag = "2")]
+    pub max_retries: Option<u32>,
 }
 #[derive(Clone, PartialEq, Message)]
 pub struct Redirect {

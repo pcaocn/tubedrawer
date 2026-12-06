@@ -70,11 +70,6 @@ impl Http {
             .send()
             .map_err(|e| e.without_url())?;
         let status = response.status().as_u16();
-        if matches!(status, 401 | 403) {
-            anyhow::bail!(VerificationRequired(
-                "YouTube declined access to the SABR stream."
-            ))
-        }
         ensure!(status == 200, "SABR media request returned HTTP {status}");
         let mime = response
             .headers()

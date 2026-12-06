@@ -12,7 +12,7 @@ import { PlaylistSheet } from "./PlaylistSheet";
 import {
   qualities,
   byteSize,
-  verificationRejected,
+  jobError,
   type Job,
   type Settings,
   type Snapshot,
@@ -418,7 +418,7 @@ function Row({
   const percent = j.total
     ? Math.min(100, Math.floor((100 * j.bytes) / j.total))
     : null;
-  const rejected = verificationRejected(j);
+  const error = jobError(j);
   const label = complete ? "Reveal in Finder" : stopped ? "Retry" : "Cancel";
   return (
     <article
@@ -451,10 +451,8 @@ function Row({
         </small>
         {down && <progress max="100" value={percent ?? undefined} />}
         {!complete && (
-          <span className={j.error ? "status failed" : "status"}>
-            {(rejected
-              ? "YouTube declined verification for this download."
-              : j.error) ||
+          <span className={error ? "status failed" : "status"}>
+            {error ||
               (down
                 ? [
                     percent === null ? byteSize(j.bytes) : percent + "%",
@@ -469,25 +467,19 @@ function Row({
           </span>
         )}
       </div>
-      {rejected ? (
-        <button onClick={() => call("open_video", { id: j.id })}>
-          Open on YouTube
-        </button>
-      ) : (
-        <button
-          className="icon"
-          title={label}
-          aria-label={label + " " + j.title}
-          onClick={() =>
-            call(
-              complete ? "open_item" : stopped ? "retry" : "cancel",
-              complete ? { id: j.id, reveal: true } : { id: j.id },
-            )
-          }
-        >
-          <Icon name={complete ? "folder" : stopped ? "retry" : "cancel"} />
-        </button>
-      )}
+      <button
+        className="icon"
+        title={label}
+        aria-label={label + " " + j.title}
+        onClick={() =>
+          call(
+            complete ? "open_item" : stopped ? "retry" : "cancel",
+            complete ? { id: j.id, reveal: true } : { id: j.id },
+          )
+        }
+      >
+        <Icon name={complete ? "folder" : stopped ? "retry" : "cancel"} />
+      </button>
       {j.stage === "Failed" && (
         <button
           className="icon"

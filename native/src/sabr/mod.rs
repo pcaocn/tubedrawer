@@ -127,13 +127,14 @@ struct Session<'a> {
     cookie: Option<Vec<u8>>,
     redirect: Option<Url>,
     backoff: u32,
+    pending_budget: Option<u32>,
 }
 impl Session<'_> {
     fn consume(&mut self, input: impl Read, progress: &mut impl FnMut(u64)) -> Result<()> {
         let mut input = BufReader::new(input);
         let mut parts: HashMap<u8, Pending> = HashMap::new();
         let mut scratch = [0u8; 65536];
-        let mut verification_pending = false;
+        let mut next_request_offered = false;
         while !input.fill_buf()?.is_empty() {
             let kind = number(&mut input)?;
             let size = number(&mut input)? as usize;
@@ -237,6 +238,7 @@ impl Session<'_> {
                 }
                 35 => {
                     let policy = Policy::decode(&*data)?;
+                    next_request_offered = true;
                     self.cookie = policy.cookie;
                     self.backoff = policy.backoff;
                 }
@@ -267,21 +269,31 @@ impl Session<'_> {
                     "YouTube requested a new playback position or session during the SABR transfer"
                 ),
                 58 => {
-                    let status = Protection::decode(&*data)?.status;
-                    verification_pending = status == 2;
-                    if status >= 3 {
-                        bail!(VerificationRequired(
-                            "YouTube requires verification for this SABR stream."
-                        ))
+                    let protection = Protection::decode(&*data)?;
+                    match protection.status {
+                        0 => (),
+                        1 => self.pending_budget = None,
+                        2 => {
+                            let allowed = protection.max_retries.unwrap_or(1).min(2);
+                            let budget = self.pending_budget.get_or_insert(allowed);
+                            *budget = (*budget).min(allowed);
+                        }
+                        3 => bail!(VerificationRequired(
+                            "YouTube rejected SABR stream verification (status 3)."
+                        )),
+                        _ => bail!("YouTube returned an unknown SABR verification status"),
                     }
                 }
                 _ => {}
             }
         }
-        if verification_pending {
-            bail!(VerificationRequired(
-                "YouTube requested additional verification for this SABR stream."
-            ));
+        if let Some(remaining) = &mut self.pending_budget {
+            if !next_request_offered || *remaining == 0 {
+                bail!(VerificationRequired(
+                    "SABR stream verification is still pending (status 2)."
+                ));
+            }
+            *remaining -= 1;
         }
         ensure!(
             parts.is_empty(),
@@ -306,6 +318,7 @@ pub fn download(
         cookie: None,
         redirect: None,
         backoff: 0,
+        pending_budget: None,
     };
     let mut endpoint = offer.endpoint.clone();
     let mut idle = 0;
@@ -349,7 +362,7 @@ pub fn download(
         url.query_pairs_mut().append_pair("rn", &index.to_string());
         let response = http.sabr(&url, request.encode_to_vec())?;
         session.consume(response, progress)?;
-        if session.tracks.iter().all(Track::complete) {
+        if session.pending_budget.is_none() && session.tracks.iter().all(Track::complete) {
             return Ok(());
         }
         idle = if marker(&session) == before {

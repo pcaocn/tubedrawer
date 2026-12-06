@@ -40,16 +40,11 @@ export const qualities: Record<Quality, string> = {
   "1080": "Up to 1080p",
   "720": "Up to 720p",
 };
-export function verificationRejected(
-  job: Pick<Job, "stage" | "error_code" | "error">,
-) {
-  return (
-    job.stage === "Failed" &&
-    (job.error_code === "verification_rejected" ||
-      /^Stream protection attestation rejected after [0-9]+ attempts$/.test(
-        job.error ?? "",
-      ))
-  );
+export function jobError(job: Pick<Job, "stage" | "error" | "error_code">) {
+  if (job.error) return job.error;
+  if (job.stage === "Failed" && job.error_code === "verification_rejected")
+    return "YouTube requested verification.";
+  return null;
 }
 export function byteSize(bytes: number) {
   return bytes >= 1e9
