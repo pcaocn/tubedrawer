@@ -61,11 +61,14 @@ export function OutputPanel() {
   }
 
   return (
-    <section className="terminal" aria-label="yt-dlp output">
+    <section className="terminal" aria-label="Terminal">
       <div className="terminal-bar">
         <button className="plain terminal-toggle" aria-controls="terminal-lines" aria-expanded={open}
           onClick={() => { follow.current = true; setOpen(!open); }}>
-          <Icon name="down" size={14} /> yt-dlp output
+          <Icon name="terminal" size={17} />
+          Terminal
+          <span className="terminal-source">yt-dlp output</span>
+          <Icon name="down" size={13} />
         </button>
         {open && <button className="plain terminal-copy" disabled={!lines.length}
           onClick={() => void copy()}>{copied ? "Copied" : "Copy output"}</button>}

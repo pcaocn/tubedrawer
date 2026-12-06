@@ -371,7 +371,6 @@ function App() {
               </section>
             ))}
         </div>
-        <OutputPanel />
         <footer>
           <button
             className="plain"
@@ -382,6 +381,7 @@ function App() {
           </button>
         </footer>
       </main>
+      <OutputPanel />
       {prefs && snap && (
         <Sheet title="Settings" close={() => setPrefs(false)}>
           <div className="pref-row">

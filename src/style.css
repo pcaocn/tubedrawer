@@ -76,6 +76,8 @@ button:disabled {
 .app {
   display: grid;
   grid-template-columns: clamp(148px, 21vw, 210px) 1fr;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100vh;
   height: 100dvh;
   overflow: hidden;
 }
@@ -433,9 +435,10 @@ dialog::backdrop {
 .tool-setup button + button { margin-left: 8px; }
 
 .terminal {
+  grid-column: 1 / -1;
+  min-width: 0;
   border-top: 1px solid var(--line);
   background: var(--panel);
-  flex: none;
 }
 .terminal-bar {
   display: flex;
@@ -446,7 +449,11 @@ dialog::backdrop {
 .terminal-toggle {
   font-weight: 600;
 }
-.terminal-toggle[aria-expanded="false"] svg {
+.terminal-source {
+  color: var(--muted);
+  font: 12px ui-monospace, Menlo, monospace;
+}
+.terminal-toggle[aria-expanded="false"] svg:last-child {
   transform: rotate(-90deg);
 }
 .terminal-copy {
@@ -454,10 +461,13 @@ dialog::backdrop {
   color: var(--muted);
 }
 .terminal pre {
-  height: clamp(64px, 18vh, 180px);
+  height: clamp(72px, 19vh, 180px);
+  background: #171b22;
+  color: #e2e6ee;
+  color-scheme: dark;
   overflow: auto;
   margin: 0;
-  padding: 6px 20px 10px;
+  padding: 10px 20px;
   font: 12px/1.5 ui-monospace, Menlo, monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
