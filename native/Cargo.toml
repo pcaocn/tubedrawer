@@ -6,6 +6,8 @@ license = "MIT"
 
 [dependencies]
 anyhow = "1"
+base64 = "0.23"
+prost = "0.14"
 hls-transmux = "0.10"
 tokio = { version = "1", features = ["rt"] }
 oxideav-core = "0.1.43"

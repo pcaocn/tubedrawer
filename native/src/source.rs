@@ -7,6 +7,7 @@ use url::Url;
 pub enum Source {
     Direct(Url),
     Hls(Url),
+    Sabr(Box<crate::sabr::Selection>),
 }
 pub struct Plan {
     pub video: Source,
@@ -137,6 +138,100 @@ fn select_direct(data: &Value, cap: u64) -> (Option<Plan>, Option<Source>) {
         .max_by_key(Plan::rank);
     (plan, audio)
 }
+pub(super) fn sabr_plan(player: &Value, id: &str, cap: u64) -> Result<Option<Plan>> {
+    use crate::sabr::{Format, Selection};
+    use base64::{
+        Engine,
+        engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD},
+    };
+    let data = &player["streamingData"];
+    let Some(endpoint) = url(data, "serverAbrStreamingUrl") else {
+        return Ok(None);
+    };
+    let format_id = |f: &Value| {
+        Some(Format {
+            itag: u32::try_from(f["itag"].as_u64()?).ok()?,
+            modified: f["lastModified"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .or(f["lastModified"].as_u64()),
+            tags: f["xtags"].as_str().map(str::to_owned),
+        })
+    };
+    let mut videos = Vec::new();
+    let mut audios = Vec::new();
+    for f in formats(data, "adaptiveFormats") {
+        let Some(format) = format_id(f) else { continue };
+        let mime = f["mimeType"].as_str().unwrap_or("");
+        let resolution = num(f, "width").min(num(f, "height"));
+        if (mime.starts_with("video/mp4")
+            || (mime.starts_with("video/webm")
+                && ["vp9", "vp09", "av01"]
+                    .iter()
+                    .any(|codec| mime.contains(codec))))
+            && resolution > 0
+            && resolution <= cap
+        {
+            videos.push(((resolution, num(f, "fps"), num(f, "bitrate")), format));
+        } else if mime.starts_with("audio/mp4")
+            || (mime.starts_with("audio/webm") && mime.contains("opus"))
+        {
+            let default = f
+                .pointer("/audioTrack/audioIsDefault")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            audios.push(((default, num(f, "bitrate")), format));
+        }
+    }
+    let Some(((resolution, fps, bitrate), video)) = videos.into_iter().max_by_key(|(key, _)| *key)
+    else {
+        return Ok(None);
+    };
+    let Some((_, audio)) = audios.into_iter().max_by_key(|(key, _)| *key) else {
+        return Ok(None);
+    };
+    let media = &player["playerConfig"]["mediaCommonConfig"]["mediaUstreamerRequestConfig"];
+    let config = media["videoPlaybackUstreamerConfig"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .context("YouTube offered SABR without a playback configuration")?
+        .trim_end_matches('=');
+    let web_version = endpoint
+        .query_pairs()
+        .find(|(k, _)| k == "cver")
+        .map(|(_, v)| v.into_owned())
+        .or_else(|| {
+            player
+                .pointer("/responseContext/serviceTrackingParams")?
+                .as_array()?
+                .iter()
+                .filter_map(|s| s["params"].as_array())
+                .flatten()
+                .find(|p| p["key"] == "cver")?
+                .get("value")?
+                .as_str()
+                .map(str::to_owned)
+        });
+    let config = URL_SAFE_NO_PAD
+        .decode(config)
+        .or_else(|_| STANDARD_NO_PAD.decode(config))
+        .context("Invalid SABR playback configuration")?;
+    Ok(Some(Plan {
+        video: Source::Sabr(Box::new(Selection {
+            resolution: u32::try_from(resolution)?,
+            web_version,
+            endpoint,
+            config,
+            video_id: id.to_owned(),
+            video,
+            audio,
+        })),
+        audio: None,
+        resolution,
+        fps,
+        bitrate,
+    }))
+}
 pub fn discover(http: &Http, id: &str, cap: u64) -> Result<Video> {
     ensure!(
         id.len() == 11
@@ -166,10 +261,11 @@ pub fn discover(http: &Http, id: &str, cap: u64) -> Result<Video> {
             _ => (),
         }
     }
-    let plan=best.with_context(|| {
-        if data["serverAbrStreamingUrl"].is_string() {"The web player offered SABR but no usable direct or HLS rendition. The Rust engine does not support this delivery mode yet."}
-        else {"The web player offered no usable direct or HLS video/audio pair at this quality."}
-    })?;
+    if best.is_none() {
+        best = sabr_plan(&p, id, cap)?;
+    }
+    let plan =
+        best.context("YouTube offered no supported video and audio pair at this quality.")?;
     Ok(Video {
         title: details["title"].as_str().unwrap_or(id).into(),
         author: details["author"].as_str().unwrap_or("").into(),

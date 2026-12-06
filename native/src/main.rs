@@ -1,6 +1,7 @@
 mod hls;
 mod http;
 mod media;
+mod sabr;
 mod source;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
@@ -51,6 +52,12 @@ fn download(id: &str, quality: &str, dir: &Path) -> Result<()> {
         let Some(src) = src else { continue };
         let mut out = BufWriter::new(File::create_new(path)?);
         match src {
+            Source::Sabr(offer) => {
+                let mut audio = BufWriter::new(File::create_new(&a)?);
+                sabr::download(&http, offer, &mut out, &mut audio, &mut progress)?;
+                audio.flush()?;
+                out.flush()?;
+            }
             Source::Direct(url) => {
                 http.copy(url, None, &mut out, &mut progress)?;
                 out.flush()?;
@@ -67,7 +74,11 @@ fn download(id: &str, quality: &str, dir: &Path) -> Result<()> {
     }
     println!("{}", json!({"kind":"progress","bytes":bytes,"total":bytes}));
     println!("{}", json!({"kind":"stage","stage":"Merging"}));
-    let audio = if plan.audio.is_some() { &a } else { &v };
+    let audio = if plan.audio.is_some() || matches!(plan.video, Source::Sabr(_)) {
+        &a
+    } else {
+        &v
+    };
     let target = dir.join("result.mp4");
     media::merge(&v, audio, &target)?;
     println!("{}", json!({"kind":"stage","stage":"Validating"}));

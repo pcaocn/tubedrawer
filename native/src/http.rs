@@ -53,6 +53,43 @@ impl Http {
                 .build()?,
         ))
     }
+    pub fn sabr(&self, url: &Url, body: Vec<u8>) -> Result<Response> {
+        let permitted = allowed(url);
+        #[cfg(test)]
+        let permitted =
+            permitted || (url.scheme() == "http" && url.host_str() == Some("127.0.0.1"));
+        ensure!(permitted, "Unexpected SABR media host");
+        let response = self
+            .0
+            .post(url.clone())
+            .header(header::CONTENT_TYPE, "application/x-protobuf")
+            .header(header::ACCEPT, "application/vnd.yt-ump")
+            .header(header::ACCEPT_ENCODING, "identity")
+            .timeout(Duration::from_secs(150))
+            .body(body)
+            .send()
+            .map_err(|e| e.without_url())?;
+        let status = response.status().as_u16();
+        if matches!(status, 401 | 403) {
+            anyhow::bail!(VerificationRequired(
+                "YouTube declined access to the SABR stream."
+            ))
+        }
+        ensure!(status == 200, "SABR media request returned HTTP {status}");
+        let mime = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("");
+        ensure!(
+            mime.eq_ignore_ascii_case("application/vnd.yt-ump"),
+            "YouTube returned an unexpected SABR content type"
+        );
+        Ok(response)
+    }
     fn get(&self, url: &Url, range: Option<(u64, u64)>, timeout: Duration) -> Result<Response> {
         let permitted = allowed(url);
         #[cfg(test)]
@@ -78,7 +115,9 @@ impl Http {
             if location.is_some_and(|u| {
                 u.host_str() == Some("www.google.com") && u.path().starts_with("/sorry/")
             }) {
-                anyhow::bail!(VerificationRequired);
+                anyhow::bail!(VerificationRequired(
+                    "Google requested verification before returning the YouTube watch page."
+                ));
             }
         }
         ensure!(
@@ -142,10 +181,10 @@ impl Http {
 }
 
 #[derive(Debug)]
-pub struct VerificationRequired;
+pub struct VerificationRequired(pub &'static str);
 impl std::fmt::Display for VerificationRequired {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Google requested verification before returning the YouTube watch page.")
+        f.write_str(self.0)
     }
 }
 impl std::error::Error for VerificationRequired {}
